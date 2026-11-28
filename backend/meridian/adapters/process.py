@@ -41,6 +41,26 @@ IS_WINDOWS = sys.platform == "win32"
 LineHandler = Callable[[str, str], Awaitable[None]]  # (stream, line)
 
 
+TRUNCATION_MARKER = " [meridian: line truncated]"
+
+
+def safe_truncate(text: str, limit: int) -> str:
+    """Cut ``text`` to at most ``limit`` chars without leaving a partial word.
+
+    A plain cut can split a secret token, leaving a prefix too short for any
+    redaction pattern to recognise. Cutting back to the last whitespace means a
+    token is either delivered whole (and redacted) or not at all (SEC-03).
+    """
+    if len(text) <= limit:
+        return text
+    head = text[:limit]
+    if head and not head[-1].isspace() and not text[limit].isspace():
+        # The cut fell inside a word: drop that partial word entirely.
+        last_space = max(head.rfind(ch) for ch in " \t\n\r\f\v")
+        head = head[: last_space + 1] if last_space >= 0 else ""
+    return head.rstrip() + TRUNCATION_MARKER
+
+
 @dataclass
 class LaunchSpec:
     argv: list[str]
@@ -296,6 +316,7 @@ class ProcessRunner:
 
         async def pump(stream: asyncio.StreamReader, name: str) -> None:
             pending = b""
+            discarding = False  # inside an over-long line whose head was already delivered
             while True:
                 chunk = await stream.read(65536)
                 if not chunk:
@@ -303,11 +324,18 @@ class ProcessRunner:
                 pending += chunk
                 while b"\n" in pending:
                     raw, pending = pending.split(b"\n", 1)
+                    if discarding:
+                        discarding = False  # the rest of the runaway line ends here
+                        continue
                     await deliver(raw, name)
                 if len(pending) > max_line_chars * 4:  # runaway line with no newline
-                    await deliver(pending, name)
+                    if not discarding:
+                        await deliver(pending, name)  # delivers a safely truncated head
+                    # Drop the remainder up to the next newline rather than starting a
+                    # new "line" mid-token (which could expose the tail of a secret).
+                    discarding = True
                     pending = b""
-            if pending:
+            if pending and not discarding:
                 await deliver(pending, name)
 
         async def deliver(raw: bytes, name: str) -> None:
@@ -320,7 +348,7 @@ class ProcessRunner:
                 return
             text = raw.decode("utf-8", errors="replace").rstrip("\r")
             if len(text) > max_line_chars:
-                text = text[:max_line_chars] + " [meridian: line truncated]"
+                text = safe_truncate(text, max_line_chars)
             await on_line(name, text)
 
         timed_out = False
