@@ -34,7 +34,7 @@ describe("meridianApi Client", () => {
     const res = await meridianApi.health();
     expect(res).toEqual(mockHealth);
     expect(global.fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/health",
+      "/api/proxy/health",
       expect.objectContaining({
         headers: expect.objectContaining({
           "Content-Type": "application/json",
@@ -68,6 +68,10 @@ describe("meridianApi Client", () => {
     const res = await meridianApi.listAgents();
     expect(res.agents).toHaveLength(1);
     expect(res.agents[0].id).toBe("claude");
+    expect(global.fetch).toHaveBeenCalledWith(
+      "/api/proxy/api/v1/agents",
+      expect.any(Object)
+    );
   });
 
   it("probes an agent with optional deep probe parameter", async () => {
@@ -78,7 +82,7 @@ describe("meridianApi Client", () => {
 
     await meridianApi.probeAgent("claude", { deep: true });
     expect(global.fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/api/v1/agents/claude/probe?deep=true",
+      "/api/proxy/api/v1/agents/claude/probe?deep=true",
       expect.objectContaining({ method: "POST" })
     );
   });
@@ -105,6 +109,10 @@ describe("meridianApi Client", () => {
 
     const res = await meridianApi.createTask(taskPayload);
     expect(res.execution.id).toBe("e1");
+    expect(global.fetch).toHaveBeenCalledWith(
+      "/api/proxy/api/v1/tasks",
+      expect.objectContaining({ method: "POST" })
+    );
   });
 
   it("creates review supporting null step_id", async () => {
@@ -130,7 +138,7 @@ describe("meridianApi Client", () => {
     const res = await meridianApi.createReview(reviewPayload);
     expect(res.step_id).toBeNull();
     expect(global.fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/api/v1/reviews",
+      "/api/proxy/api/v1/reviews",
       expect.objectContaining({
         body: JSON.stringify(reviewPayload),
       })
@@ -147,7 +155,7 @@ describe("meridianApi Client", () => {
 
     await meridianApi.health();
     expect(global.fetch).toHaveBeenCalledWith(
-      "http://localhost:8000/health",
+      "/api/proxy/health",
       expect.objectContaining({
         headers: expect.objectContaining({
           Authorization: "Bearer test-in-memory-bearer-token",
@@ -173,5 +181,19 @@ describe("meridianApi Client", () => {
       expect(apiErr.isConflict()).toBe(true);
       expect(apiErr.message).toBe("Cannot pause completed execution");
     }
+  });
+
+  it("acquires WebSocket ticket via POST /api/v1/executions/{id}/ws-ticket", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ ticket: "single-use-ticket-xyz" }),
+    });
+
+    const res = await meridianApi.acquireWsTicket("exec-999");
+    expect(res.ticket).toBe("single-use-ticket-xyz");
+    expect(global.fetch).toHaveBeenCalledWith(
+      "/api/proxy/api/v1/executions/exec-999/ws-ticket",
+      expect.objectContaining({ method: "POST" })
+    );
   });
 });
