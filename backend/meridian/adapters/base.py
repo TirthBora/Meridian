@@ -24,6 +24,7 @@ from meridian.config import MeridianSettings
 from meridian.schemas.enums import AgentHealth, AgentId, CostBasis
 from meridian.security.env_sanitizer import EnvSanitizer
 from meridian.security.redactor import SecretRedactor
+from meridian.security.stream_redactor import DeltaRedactor, LineRedactor
 
 EventKind = Literal["text", "thinking", "tool", "status", "result", "error", "stderr"]
 
@@ -197,6 +198,12 @@ class BaseAgentAdapter(ABC):
 
         state = ParseState()
         stderr_tail: list[str] = []
+        # SEC-03: plain-text lines go through a per-stream LineRedactor (multi-line
+        # private-key blocks); JSON lines are parsed first (redacting raw JSON can
+        # corrupt it) and every event text is redacted; text deltas are coalesced
+        # by a DeltaRedactor so a secret split across deltas is redacted whole.
+        line_redactor = LineRedactor(self.redactor)
+        deltas = DeltaRedactor(self.redactor)
 
         async def emit(event: AgentEvent) -> None:
             if stream_callback is None:
@@ -205,14 +212,34 @@ class BaseAgentAdapter(ABC):
             if inspect.isawaitable(outcome):
                 await outcome
 
+        async def flush_text() -> None:
+            rest = deltas.flush()
+            if rest:
+                await emit(AgentEvent(kind="text", text=rest))
+
         async def on_line(stream: str, raw_line: str) -> None:
-            line = self.redactor.redact(raw_line)
             if stream == "stderr":
+                line = line_redactor.feed("stderr", raw_line)
+                if line is None:
+                    return
                 stderr_tail.append(line)
                 del stderr_tail[:-50]
                 await emit(AgentEvent(kind="stderr", text=line))
                 return
-            for event in self.parse_line(line, state):
+            if raw_line.lstrip().startswith("{"):
+                events = self.parse_line(raw_line, state)
+            else:
+                line = line_redactor.feed("stdout", raw_line)
+                if line is None:
+                    return
+                events = self.parse_line(line, state)
+            for event in events:
+                if event.kind == "text":
+                    safe = deltas.push(event.text)
+                    if safe:
+                        await emit(AgentEvent(kind="text", text=safe, data=event.data))
+                    continue
+                await flush_text()
                 event.text = self.redactor.redact(event.text)
                 await emit(event)
 
@@ -224,6 +251,7 @@ class BaseAgentAdapter(ABC):
             max_bytes=self.settings.max_output_bytes,
             max_line_chars=self.settings.max_line_chars,
         )
+        await flush_text()
         output = state.final_text if state.final_text is not None else "".join(state.text_parts)
         output = self.redactor.redact(output)
         success = (

@@ -29,6 +29,14 @@ if "[[SLEEP]]" in prompt:
     emit({"type": "assistant", "message": {"model": model, "content": [{"type": "text", "text": f"GRANDCHILD {child.pid}"}]}})
     time.sleep(120)
 
+if "[[PEM]]" in prompt:
+    # A multi-line private key on stderr and malformed (non-JSON) stdout lines.
+    for line in ("warning: dumping key", "-----BEGIN RSA PRIVATE KEY-----", "MIIEowIBAAKCAQEAsecretline1",
+                 "c2VjcmV0bGluZTJzZWNyZXRsaW5lMg==", "-----END RSA PRIVATE KEY-----", "after key"):
+        print(line, file=sys.stderr, flush=True)
+    print("{not json at all ghp_" + "Q" * 36, flush=True)
+    print("plain text sk-ant-api03-" + "Z" * 30, flush=True)
+
 if "[[ENV]]" in prompt:
     text = json.dumps({"keys": sorted(os.environ), "CLAUDE_CONFIG_DIR": os.environ.get("CLAUDE_CONFIG_DIR"),
                        "ANTHROPIC_BASE_URL": os.environ.get("ANTHROPIC_BASE_URL")})

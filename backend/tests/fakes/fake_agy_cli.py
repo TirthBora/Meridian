@@ -27,7 +27,13 @@ emit({"event": "step_update", "step_update": {"conversation_id": "fake-conv", "s
 if "[[SLEEP]]" in prompt:
     time.sleep(120)
 text = "frontend done"
-for chunk in (text[:8], text[8:]):
+chunks = (text[:8], text[8:])
+if "[[SPLITLEAK]]" in prompt:
+    # A GitHub token and an unknown-format bearer value, each split across deltas.
+    chunks = ("config: ", "ghp_ABCDEFGHIJ", "KLMNOPQRSTUV", "WXYZ0123456789abcd", " and auth: Bear",
+              "er ", "opaque", "Value", "9876543210", " done")
+    text = "".join(chunks)
+for chunk in chunks:
     emit({"event": "step_update", "step_update": {"conversation_id": "fake-conv", "step_index": 1, "state": "ACTIVE",
                                                   "step_type": "agent_response", "text_delta": chunk}})
 emit({"event": "result", "result": {"conversation_id": "fake-conv", "status": "SUCCESS", "response": text,
