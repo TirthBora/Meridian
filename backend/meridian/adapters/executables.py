@@ -9,6 +9,8 @@ from __future__ import annotations
 import os
 import shutil
 import sys
+from collections.abc import Callable, Mapping
+from dataclasses import dataclass
 from pathlib import Path
 
 _BATCH = {".cmd", ".bat", ".ps1"}
@@ -51,33 +53,85 @@ def resolve_plain(command: str) -> Path:
     return path
 
 
-def user_scope_env(names: tuple[str, ...]) -> dict[str, str]:
-    """Read variables from the user's persistent environment.
+#: The only variables that may ever be resolved for the Gemini-backed agent.
+ROUTING_ALLOWLIST: frozenset[str] = frozenset(
+    {"ANTHROPIC_BASE_URL", "ANTHROPIC_API_KEY", "ANTHROPIC_AUTH_TOKEN"}
+)
+BASE_URL = "ANTHROPIC_BASE_URL"
 
-    On Windows this is HKCU\\Environment (what a freshly opened shell sees),
-    deliberately *not* this process's environment, which may belong to a
-    different agent session (e.g. Meridian started from inside cpro).
-    Elsewhere there is no such store, so the process environment is used.
+
+def user_scope_env(names: tuple[str, ...]) -> dict[str, str]:
+    """Read variables from HKCU\\Environment (what a freshly opened shell sees).
+
+    Windows only; returns {} elsewhere or if the key cannot be read. Read-only.
     """
     found: dict[str, str] = {}
-    if sys.platform == "win32":
-        import winreg
-
-        try:
-            with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
-                for name in names:
-                    try:
-                        value, kind = winreg.QueryValueEx(key, name)
-                    except FileNotFoundError:
-                        continue
-                    if kind == winreg.REG_EXPAND_SZ:
-                        value = os.path.expandvars(value)
-                    if isinstance(value, str) and value:
-                        found[name] = value
-        except OSError:
-            return {}
+    if sys.platform != "win32":
         return found
-    for name in names:
-        if os.environ.get(name):
-            found[name] = os.environ[name]
+    import winreg
+
+    try:
+        with winreg.OpenKey(winreg.HKEY_CURRENT_USER, "Environment") as key:
+            for name in names:
+                try:
+                    value, kind = winreg.QueryValueEx(key, name)
+                except FileNotFoundError:
+                    continue
+                if kind == winreg.REG_EXPAND_SZ:
+                    value = os.path.expandvars(value)
+                if isinstance(value, str) and value:
+                    found[name] = value
+    except OSError:
+        return {}
     return found
+
+
+@dataclass(frozen=True)
+class Routing:
+    values: dict[str, str]
+    source: str  # "user-registry" | "process" | "none"
+
+
+def resolve_routing(
+    names: tuple[str, ...],
+    *,
+    process_env: Mapping[str, str] | None = None,
+    registry_reader: Callable[[tuple[str, ...]], dict[str, str]] = user_scope_env,
+) -> Routing:
+    """Resolve the Gemini-backed agent's LiteLLM routing (ADP-01).
+
+    1. The user's persistent environment (HKCU\\Environment on Windows).
+    2. Otherwise the variables explicitly set in this process's environment
+       (e.g. ``$env:ANTHROPIC_BASE_URL`` in the shell that started Meridian).
+
+    Guarantees:
+    - Only names in ROUTING_ALLOWLIST can be requested; anything else (e.g.
+      CLAUDE_CONFIG_DIR) raises, so this can never widen into general
+      inheritance.
+    - The whole set comes from ONE source, chosen by where ANTHROPIC_BASE_URL is
+      found; a key is never paired with a URL from a different place.
+    - A base URL with embedded credentials or a non-http(s) scheme is refused.
+    - Only routing values are returned; the caller adds them to the Gemini
+      agent's env alone (the Claude Pro env never receives them).
+    """
+    blocked = set(names) - ROUTING_ALLOWLIST
+    if blocked:
+        raise ValueError(f"not routing variables, refusing to resolve: {sorted(blocked)}")
+    candidates = [("user-registry", registry_reader(names))]
+    env = os.environ if process_env is None else process_env
+    candidates.append(("process", {n: env[n] for n in names if env.get(n)}))
+    for source, values in candidates:
+        if values.get(BASE_URL):
+            _check_base_url(values[BASE_URL])
+            return Routing({k: v for k, v in values.items() if k in ROUTING_ALLOWLIST}, source)
+    return Routing({}, "none")
+
+
+def _check_base_url(url: str) -> None:
+    from urllib.parse import urlsplit
+
+    parts = urlsplit(url)
+    if parts.scheme not in ("http", "https") or not parts.hostname:
+        raise ValueError("ANTHROPIC_BASE_URL must be an http(s) URL")
+    if parts.username or parts.password:
+        raise ValueError("ANTHROPIC_BASE_URL must not embed credentials")
