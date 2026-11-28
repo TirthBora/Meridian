@@ -1,6 +1,31 @@
 # Meridian Integration Status
 
-**Last Updated:** Phase 6 (Architecture Agreement & Contracts Established)
+**Last Updated:** 2026-11-28 — backend recovery checkpoint (Claude Pro, `recovery/claude-backend`)
+
+## 0. Backend recovery checkpoint — awaiting independent review
+
+| Item | State |
+|---|---|
+| Branch | `recovery/claude-backend` (local only; from local `cd74e4f`, not from the older remote branch) |
+| Worktree | `~/meridian-worktrees/claude-backend-recovery` |
+| Commits | 53 by Claude Pro (incl. this record); none pushed or merged |
+| Tests | 98 passed, 0 failed, 0 skipped (`cd backend && pytest`) |
+| Live adapters | cpro / Gemini-backed claude / agy each replied `MERIDIAN_ADAPTER_OK` under sanitized envs |
+| Original Claude worktree | untouched: HEAD `cd74e4f`, 8 uncommitted paths preserved; backup in `~/.meridian/backups/` |
+| Open issues | `docs/KNOWN_ISSUES.md` KI-001 … KI-012 |
+
+Review requests (no self-approval):
+1. **Gemini-backed agent** — security & architecture: env isolation and
+   User-scope routing (`adapters/gemini_backed.py`, `security/`), process
+   cleanup (`adapters/process.py`, KI-001), redaction coverage, unauthenticated
+   API (KI-005), scheduler correctness.
+2. **Antigravity** — API compatibility: `docs/API_COMPAT.md`,
+   `tests/test_frontend_compat.py`; `ReviewRecord.step_id` nullability.
+3. **User** — integration approval before any push/merge.
+
+The section below is the earlier Phase 6 snapshot, kept for history.
+
+---
 
 ---
 
