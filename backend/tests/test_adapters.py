@@ -72,7 +72,7 @@ def test_gemini_backed_env_isolation(settings, parent_env):
 def test_antigravity_env_isolation(settings, parent_env):
     spec = make_fake(FakeAntigravity, settings).launch_spec("hi")
     assert not any(k.startswith(("ANTHROPIC_", "CLAUDE")) for k in spec.env)
-    assert spec.argv[-4:] == ["-p", "--output-format", "stream-json", "hi"]
+    assert spec.argv[-4:] == ["--output-format", "stream-json", "-p", "hi"]  # agy's -p takes a value
 
 
 def test_each_agent_runs_in_its_own_worktree(settings):

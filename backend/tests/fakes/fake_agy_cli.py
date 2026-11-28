@@ -4,7 +4,18 @@ import json
 import sys
 import time
 
-prompt = sys.argv[-1] if len(sys.argv) > 1 else ""
+args = sys.argv[1:]
+if args == ["--version"]:
+    print("1.5.19")
+    sys.exit(0)
+# Like the real agy, -p takes the NEXT argument as the prompt.
+if "-p" not in args or args.index("-p") + 1 >= len(args):
+    print("Error: -p requires a prompt", file=sys.stderr)
+    sys.exit(2)
+prompt = args[args.index("-p") + 1]
+if prompt.startswith("--"):
+    print(f'Error: -p took "{prompt}" as its prompt', file=sys.stderr)
+    sys.exit(2)
 
 
 def emit(obj):

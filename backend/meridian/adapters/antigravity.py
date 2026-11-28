@@ -28,12 +28,15 @@ class AntigravityAdapter(BaseAgentAdapter):
         return [str(resolve_plain(self.settings.agy_executable))]
 
     def build_args(self, prompt: str) -> list[str]:
-        args = ["-p", "--output-format", "stream-json"]
+        # Unlike Claude Code (boolean -p + positional prompt), agy's -p takes the
+        # prompt as its value; anything else after -p would be consumed as the
+        # prompt (verified live 2026-11-28). So -p and the prompt stay adjacent.
+        args = ["--output-format", "stream-json"]
         if self.settings.agy_model:
             args += ["--model", self.settings.agy_model]
         if self.settings.agy_effort:
             args += ["--effort", self.settings.agy_effort]
-        return [*args, prompt]
+        return [*args, "-p", prompt]
 
     def extra_env(self) -> dict[str, str]:
         return {}
