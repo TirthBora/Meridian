@@ -62,10 +62,24 @@ def build_safe_probe_env(base_env: dict[str, str] | None = None) -> dict[str, st
 
 
 def resolve_cli_executable(name: str) -> str | None:
-    """Resolve a CLI executable path without invoking a shell."""
+    """Resolve a CLI executable path without invoking a shell.
+
+    On Windows, if ``python`` resolves to the Microsoft Store App Execution
+    Alias (``WindowsApps\\python.EXE``), fall back to ``sys.executable``.
+    """
     if not name or any(sep in name for sep in ("/", "\\", "..")):
         return None
-    return shutil.which(name)
+    resolved = shutil.which(name)
+    if (
+        name == "python"
+        and resolved is not None
+        and "WindowsApps" in resolved
+        and sys.executable
+    ):
+        return sys.executable
+    if name == "python" and resolved is None and sys.executable:
+        return sys.executable
+    return resolved
 
 
 def _extract_version_line(stdout: str, stderr: str) -> str | None:
