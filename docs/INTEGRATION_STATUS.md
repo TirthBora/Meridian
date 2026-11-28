@@ -8,11 +8,13 @@
 |---|---|
 | Branch | `recovery/claude-backend` (local only; from local `cd74e4f`, not from the older remote branch) |
 | Worktree | `~/meridian-worktrees/claude-backend-recovery` |
-| Commits | 55 by Claude Pro (incl. the tracker commit); none pushed or merged |
-| Tests | 98 passed, 0 failed, 0 skipped (`cd backend && pytest`) |
+| Commits | 68 by Claude Pro (incl. tracker commits); none pushed or merged |
+| Tests | 293 passed, 0 failed, 1 skipped (non-Windows-only test) (`cd backend && pytest`) |
 | Live adapters | cpro / Gemini-backed claude / agy each replied `MERIDIAN_ADAPTER_OK` under sanitized envs |
 | Original Claude worktree | untouched: HEAD `cd74e4f`, 8 uncommitted paths preserved; backup in `~/.meridian/backups/` |
 | Open issues | `docs/KNOWN_ISSUES.md` KI-001 … KI-012 |
+
+Security remediation: Gemini audit verdict APPROVE WITH CONDITIONS; SEC-01, SEC-02, ADP-01, API-01, ORC-01, SEC-03 addressed after `d3a36ed` — **re-review by the Gemini-backed agent required before integration approval.** Dashboard must adopt the backend-for-frontend auth flow (`API_COMPAT.md`).
 
 Review requests (no self-approval):
 1. **Gemini-backed agent** — security & architecture: env isolation and

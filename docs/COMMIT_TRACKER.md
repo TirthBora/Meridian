@@ -5,7 +5,7 @@ Target: Minimum 100 genuine engineering commits across all three agents.
 | Agent | Branch | Target Commits | Completed Commits | Verified |
 |---|---|---:|---:|---:|
 | **Baseline / Setup** | `main` / `develop` | N/A | 5 | Yes |
-| **Claude** | `agent/claude-backend-orchestration` + local `recovery/claude-backend` | 40 | 55 local (unpushed) | 0 independently reviewed |
+| **Claude** | `agent/claude-backend-orchestration` + local `recovery/claude-backend` | 40 | 68 local (unpushed) | 0 independently reviewed |
 | **Gemini** | `agent/gemini-research-security-validation` | 25 | 0 | 0 |
 | **Antigravity** | `agent/antigravity-frontend-dashboard` | 35 | 0 | 0 |
 | **TOTAL** | | **100** | **5 / 100** | |
@@ -93,6 +93,26 @@ by an unverified session (`44681dd` … `cd74e4f`) are excluded (see `docs/agent
 | R52 | `5302d1c` | `docs(agents): record agy -p finding and adapter re-verification` | RECOVERY-BACKEND | Docs; reviewed by author only; local, unpushed, awaiting independent review |
 | R53 | `b53fef4` | `docs(agents): record Claude Pro recovery work, provenance and mistakes` | RECOVERY-BACKEND | Docs; reviewed by author only; local, unpushed, awaiting independent review |
 | R54 | `4d31eff` | `docs(integration): add backend recovery checkpoint and review requests` | RECOVERY-BACKEND | Docs; reviewed by author only; local, unpushed, awaiting independent review || R55 | (this commit) | `docs(tracker): log Claude Pro recovery commits` | RECOVERY-BACKEND | local |
+
+### 2b. Security remediation after the Gemini audit (APPROVE WITH CONDITIONS)
+
+Same branch, local only, starting after `d3a36ed`.
+
+| # | Commit | Message | Finding | Verification |
+|---|---|---|---|---|
+| R56 | `f68a610` | `feat(security): add strict Origin normalization and allow-list matching` | SEC-01/02 | Suite 293 passed / 1 skipped (non-Windows); local, unpushed, awaiting Gemini re-review |
+| R57 | `0573c68` | `feat(security): generate and store the local API token owner-only` | SEC-02 | Suite 293 passed / 1 skipped (non-Windows); local, unpushed, awaiting Gemini re-review |
+| R58 | `946be41` | `feat(api): add single-use, execution-bound WebSocket tickets` | SEC-01 | Suite 293 passed / 1 skipped (non-Windows); local, unpushed, awaiting Gemini re-review |
+| R59 | `acff3cc` | `feat(api): require bearer authentication on all non-health endpoints (SEC-02)` | SEC-02 | Suite 293 passed / 1 skipped (non-Windows); local, unpushed, awaiting Gemini re-review |
+| R60 | `4ee60b8` | `fix(api): validate Origin and require a ticket before accepting WebSockets (SEC-01)` | SEC-01 | Suite 293 passed / 1 skipped (non-Windows); local, unpushed, awaiting Gemini re-review |
+| R61 | `5f150a0` | `fix(adapters): fall back to explicit process-level LiteLLM routing (ADP-01)` | ADP-01 | Suite 293 passed / 1 skipped (non-Windows); local, unpushed, awaiting Gemini re-review |
+| R62 | `2e493e1` | `fix(api): make ReviewRecord.step_id nullable throughout the contract (API-01)` | API-01 | Suite 293 passed / 1 skipped (non-Windows); local, unpushed, awaiting Gemini re-review |
+| R63 | `e4f8074` | `feat(api): make pause semantics explicit in execution responses (ORC-01)` | ORC-01 | Suite 293 passed / 1 skipped (non-Windows); local, unpushed, awaiting Gemini re-review |
+| R64 | `d13554f` | `feat(security): add streaming-safe line and delta redactors (SEC-03)` | SEC-03 | Suite 293 passed / 1 skipped (non-Windows); local, unpushed, awaiting Gemini re-review |
+| R65 | `9abb6a5` | `fix(adapters): truncate long lines without splitting tokens (SEC-03)` | SEC-03 | Suite 293 passed / 1 skipped (non-Windows); local, unpushed, awaiting Gemini re-review |
+| R66 | `83f8096` | `fix(adapters): redact across chunk boundaries and multi-line blocks in agent streams (SEC-03)` | SEC-03 | Suite 293 passed / 1 skipped (non-Windows); local, unpushed, awaiting Gemini re-review |
+| R67 | `0cde911` | `docs(security): document authentication, ticketed WebSockets and redaction limits` | all | Suite 293 passed / 1 skipped (non-Windows); local, unpushed, awaiting Gemini re-review |
+| R68 | (this commit) | `docs(tracker): log security remediation commits` | - | local |
 
 ---
 
