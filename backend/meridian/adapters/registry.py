@@ -1,69 +1,43 @@
-"""Registry for Meridian agent adapters and live capability probing."""
+"""AgentId -> adapter instances, each bound to its own worktree and branch."""
 
-import json
-from datetime import datetime, timezone
-from pathlib import Path
-
-from sqlalchemy.orm import Session
+from __future__ import annotations
 
 from meridian.adapters.antigravity import AntigravityAdapter
-from meridian.adapters.base import AgentProbeResult, BaseAdapter
-from meridian.adapters.claude import ClaudeAdapter
-from meridian.adapters.gemini import GeminiAdapter
-from meridian.config import MeridianSettings, get_settings
-from meridian.db.models import AgentModel
-from meridian.schemas.agents import AgentId
+from meridian.adapters.base import BaseAgentAdapter
+from meridian.adapters.claude_pro import ClaudeProAdapter
+from meridian.adapters.gemini_backed import GeminiBackedClaudeAdapter
+from meridian.adapters.process import ProcessRunner
+from meridian.config import MeridianSettings
+from meridian.db.seed import DEFINITIONS_BY_ID, worktree_for
+from meridian.schemas.enums import AgentId
+
+ADAPTER_CLASSES: dict[AgentId, type[BaseAgentAdapter]] = {
+    AgentId.CLAUDE: ClaudeProAdapter,
+    AgentId.GEMINI: GeminiBackedClaudeAdapter,
+    AgentId.ANTIGRAVITY: AntigravityAdapter,
+}
 
 
 class AdapterRegistry:
-    """Central registry resolving AgentId to concrete BaseAdapter instances."""
+    def __init__(self, settings: MeridianSettings, runner: ProcessRunner | None = None) -> None:
+        self.settings = settings
+        # Separate runners: one agent's bookkeeping can never touch another's processes.
+        self._adapters: dict[AgentId, BaseAgentAdapter] = {}
+        for agent_id, cls in ADAPTER_CLASSES.items():
+            defn = DEFINITIONS_BY_ID[agent_id]
+            self._adapters[agent_id] = cls(
+                settings=settings,
+                workspace=worktree_for(defn, settings),
+                expected_branch=defn.branch,
+                runner=runner or ProcessRunner(grace_sec=settings.cancel_grace_sec),
+            )
 
-    def __init__(self, settings: MeridianSettings | None = None) -> None:
-        self.settings = settings or get_settings()
-        root = Path(self.settings.worktree_root)
-        self._adapters: dict[AgentId, BaseAdapter] = {
-            AgentId.CLAUDE: ClaudeAdapter(
-                worktree_path=root / "claude-backend-orchestration"
-            ),
-            AgentId.GEMINI: GeminiAdapter(
-                worktree_path=root / "gemini-research-security-validation"
-            ),
-            AgentId.ANTIGRAVITY: AntigravityAdapter(
-                worktree_path=root / "antigravity-frontend-dashboard"
-            ),
-        }
+    def get(self, agent_id: AgentId | str) -> BaseAgentAdapter:
+        return self._adapters[AgentId(agent_id)]
 
-    def get(self, agent_id: AgentId | str) -> BaseAdapter:
-        """Return the adapter for agent_id, raising KeyError if unknown."""
-        key = agent_id if isinstance(agent_id, AgentId) else AgentId(agent_id)
-        return self._adapters[key]
+    def register(self, adapter: BaseAgentAdapter) -> None:
+        """Replace an adapter (tests inject fakes here)."""
+        self._adapters[adapter.agent_id] = adapter
 
-    def register(self, agent_id: AgentId, adapter: BaseAdapter) -> None:
-        """Register or override an adapter instance (useful for testing)."""
-        self._adapters[agent_id] = adapter
-
-    def all(self) -> list[BaseAdapter]:
-        """Return all registered adapters."""
+    def all(self) -> list[BaseAgentAdapter]:
         return list(self._adapters.values())
-
-    async def probe_agent(self, agent_id: AgentId | str, db: Session) -> AgentProbeResult:
-        """Probe an agent's CLI and persist the result in the agents table."""
-        adapter = self.get(agent_id)
-        probe_result = await adapter.probe()
-        row = db.get(AgentModel, adapter.agent_id.value)
-        if row is not None:
-            row.available = probe_result.available
-            row.health = probe_result.health.value
-            row.cli_version = probe_result.cli_version
-            row.capabilities_json = json.dumps(probe_result.capabilities)
-            row.last_probed_at = datetime.now(timezone.utc)
-            db.commit()
-            db.refresh(row)
-        return probe_result
-
-    async def probe_all(self, db: Session) -> list[AgentProbeResult]:
-        """Probe all registered agents and update database status."""
-        results: list[AgentProbeResult] = []
-        for adapter in self.all():
-            results.append(await self.probe_agent(adapter.agent_id, db))
-        return results
