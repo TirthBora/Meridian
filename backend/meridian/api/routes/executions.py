@@ -99,6 +99,26 @@ async def retry(execution_id: str, state: AppState = Depends(get_state)) -> Exec
     return await _lifecycle(state, execution_id, state.scheduler.retry)
 
 
+@router.post("/{execution_id}/ws-ticket")
+async def issue_ws_ticket(execution_id: str, state: AppState = Depends(get_state)) -> dict:
+    """Issue a single-use, short-lived WebSocket ticket for one execution (SEC-01).
+
+    Requires the bearer token (router dependency). Intended to be called by the
+    dashboard's server side, which hands only the ticket to the browser.
+    """
+    from meridian.api.tickets import PROTOCOL, TICKET_PREFIX
+
+    async with state.db.session() as s:
+        if await s.get(ExecutionRunModel, execution_id) is None:
+            raise HTTPException(404, "execution not found")
+    return {
+        "ticket": state.tickets.issue(execution_id),
+        "expires_in": state.settings.ws_ticket_ttl_sec,
+        "subprotocols": [PROTOCOL, TICKET_PREFIX + "<ticket>"],
+        "url": f"/ws/executions/{execution_id}",
+    }
+
+
 async def _logs_after(state: AppState, execution_id: str, after_seq: int, limit: int):
     async with state.db.session() as s:
         if await s.get(ExecutionRunModel, execution_id) is None:
