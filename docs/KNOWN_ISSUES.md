@@ -36,11 +36,24 @@ Updated by Claude Pro (`cpro`) on `recovery/claude-backend`.
   ~32k chars, so prompts over `MERIDIAN_MAX_PROMPT_CHARS` (default 24,000) are
   rejected before launch. Dependency outputs are clipped to stay within it.
 
-### KI-005: API has no authentication
-- **Description:** Any local process can call the API (and therefore run agents
-  under the user's accounts). Mitigated only by binding to `127.0.0.1` and
-  restricted CORS. Needs a decision (e.g. a local bearer token) — flagged for
-  the Gemini-backed security review.
+### KI-005: Local authentication trusts same-user processes (residual of SEC-02)
+- **Description:** All non-health endpoints require the bearer token from the
+  owner-only token file (SECURITY.md §5). Any process running as the same OS
+  user can read that file, so the boundary is the user account, not the
+  process. Administrators/SYSTEM can always take ownership of files.
+- **Also:** the dashboard must adopt the backend-for-frontend flow (server-side
+  token, browser gets only WS tickets) — a frontend change owned by Antigravity.
+  Until it does, the current dashboard cannot call the API.
+
+### KI-013: Public health endpoint
+- `GET /health` stays unauthenticated for liveness checks; it returns status,
+  service, version, `~/.meridian` (display path) and DB state only.
+
+### KI-014: Streaming redaction is best-effort
+- See SECURITY.md §4 "Residual limitations": unknown secret formats are missed
+  unless loaded as literals; very long whitespace-free secrets may be redacted
+  per window; an unterminated key block in deltas fails closed and hides the
+  rest of that step's streamed text (final output is still redacted whole).
 
 ### KI-006: Model identity is not verifiable for agy
 - **Description:** agy reports tokens but not its model, so the Antigravity
@@ -87,6 +100,13 @@ not exist were consolidated on `recovery/claude-backend`.
 ### R-002: agy argument order (2026-11-28)
 agy's `-p` takes the prompt as its value; the adapter now keeps them adjacent.
 Found by a live run under the sanitized environment.
+
+### R-004: Security audit remediations (2026-11-29)
+SEC-01 (WebSocket Origin + single-use tickets), SEC-02 (local bearer
+authentication, Origin/Host guards), ADP-01 (process-level routing fallback),
+API-01 (nullable `step_id`), ORC-01 (explicit pause semantics) and SEC-03
+(chunk-boundary/multi-line redaction) implemented on `recovery/claude-backend`;
+pending independent re-review by the Gemini-backed agent.
 
 ### R-003: Windows `ProcessManager` (superseded)
 The former `ProcessManager` (`taskkill` only after the root could already be

@@ -41,3 +41,19 @@ on every endpoint and stream frame.
 - ORC-01: `ExecutionSummary/Detail` add `active_step_ids: string[]` and `lifecycle_note: string | null`. When paused with steps still running, the note says they continue and that cancel stops them. **Dashboard:** show the note next to the Pause control and offer Cancel; don't present Pause as "stop now".
 - Stream log frames carry `seq`; on reconnect pass `after_seq` (WS query) or
   `Last-Event-ID` (SSE) to avoid duplicates.
+
+## Required dashboard changes after the security remediation (Antigravity)
+
+1. **Backend-for-frontend.** Browser code must not call `http://127.0.0.1:8000`
+   directly (CORS never allows `Authorization`). Add same-origin Next.js route
+   handlers that read `~/.meridian/auth/api_token` server-side per request
+   (respect `MERIDIAN_HOME`) and forward with `Authorization: Bearer <token>`.
+   Never send the token to the client bundle or `NEXT_PUBLIC_*` variables.
+2. **Live streams.** Get a ticket through a same-origin server route that calls
+   `POST /api/v1/executions/{id}/ws-ticket`, then
+   `new WebSocket("ws://127.0.0.1:8000/ws/executions/{id}", ["meridian.v1", "meridian.ticket." + ticket])`.
+   Tickets are single-use and expire in 60 s: fetch a new one per (re)connect,
+   and pass `?after_seq=<last seq>` to resume.
+3. SSE (`/stream`) is bearer-protected, so it is only usable through the server route.
+4. `ReviewRecord.step_id: string | null` (API-01) and `lifecycle_note` /
+   `active_step_ids` (ORC-01) as described above.

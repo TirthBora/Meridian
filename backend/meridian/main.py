@@ -5,8 +5,8 @@ registry, mark executions interrupted by a previous crash as failed.
 Shutdown: cancel running executions (killing agent process trees).
 
 Run: ``uvicorn meridian.main:app --host 127.0.0.1 --port 8000`` from backend/.
-The API has no authentication; it binds to localhost by default (see
-docs/KNOWN_ISSUES.md).
+All endpoints except GET /health require the local bearer token; WebSockets
+require an allow-listed Origin and a single-use ticket (docs/SECURITY.md §5).
 """
 
 from __future__ import annotations

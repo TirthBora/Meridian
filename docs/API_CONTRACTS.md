@@ -7,7 +7,17 @@
 Base URL: `http://localhost:8000` (configurable via `NEXT_PUBLIC_API_URL`)  
 All timestamps are ISO-8601 UTC strings. All IDs are UUIDv4 strings.  
 Paths are never returned as absolute local paths; the home directory is shown as `~`.  
-No authentication: the server binds to `127.0.0.1` by default (see `KNOWN_ISSUES.md`).
+**Authentication (SEC-02):** every endpoint except `GET /health` requires
+`Authorization: Bearer <token>` (token file `~/.meridian/auth/api_token`; never
+returned by the API). Missing/invalid → `401` with `WWW-Authenticate: Bearer`.
+Requests with a non-allow-listed `Origin` or `Sec-Fetch-Site: cross-site` → `403`;
+unknown `Host` → `400`. Browsers must go through the dashboard's server side
+(see `SECURITY.md` §5).
+
+### `POST /api/v1/executions/{execution_id}/ws-ticket`
+Bearer-protected. Returns `{ "ticket", "expires_in": 60, "subprotocols":
+["meridian.v1", "meridian.ticket.<ticket>"], "url": "/ws/executions/{id}" }`.
+The ticket is single-use and bound to this execution. `404` if unknown.
 
 ## Enums
 
@@ -144,7 +154,10 @@ Query params: `after_seq?`, `limit?`.
 Returns `{ "logs": ExecutionLogEntry[] }`.
 
 ### Live Streaming
-- `WS /ws/executions/{execution_id}?after_seq=N` — streams JSON frames:
+- `WS /ws/executions/{execution_id}?after_seq=N` — requires an allow-listed
+  `Origin` (else close `4403`) and subprotocols `["meridian.v1",
+  "meridian.ticket.<ticket>"]` with a valid ticket (else `4401`); accepted
+  connections negotiate `meridian.v1`. Streams JSON frames:
   `{ "type": "log" | "step_update" | "execution_status" | "heartbeat", "payload": { ... }, "timestamp": "..." }`
 - `GET /api/v1/executions/{execution_id}/stream?after_seq=N` — Server-Sent Events (`text/event-stream`) with identical frames; log frames carry `id: <seq>` and `Last-Event-ID` is honoured.
 

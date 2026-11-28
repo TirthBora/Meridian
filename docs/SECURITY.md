@@ -66,15 +66,90 @@ Patterns: private-key blocks, `github_pat_…`, `ghp_/gho_/ghu_/ghs_/ghr_…`,
 `sk-ant-…`, `sk-…`/`sk-proj-…`, `AIza…`, `AKIA/ASIA…`, Slack `xox?-…`, JWTs,
 `Bearer …`, `Authorization:`/`x-api-key:` headers, `*API_KEY|TOKEN|SECRET|PASSWORD=…`
 assignments, and `scheme://user:password@` URLs; plus exact literals of any
-secret an adapter loaded. Regex redaction is best-effort: an unknown secret
-format in agent output would not be caught.
+secret an adapter loaded.
 
-## 5. API exposure
+Streaming (SEC-03, `security/stream_redactor.py`):
+- JSON event lines are parsed first, then every event text is redacted (raw
+  JSON is not regex-edited, which could corrupt it).
+- Plain-text stdout/stderr lines are redacted per stream; every line of a
+  multi-line PEM private-key block is suppressed (max 200 lines without END).
+- Text deltas are coalesced; text is released only at whitespace ≥256 chars
+  behind the end, never inside a key block, never right after a credential
+  label, so a secret split across deltas is redacted whole. Buffer ≤16 KiB.
+- Over-long lines are cut at whitespace (no partial-token prefixes); runaway
+  lines deliver one truncated head and discard the rest up to the next newline.
 
-- Binds to `127.0.0.1` by default; CORS limited to the local dashboard origins
-  and `GET/POST/PATCH`.
-- **No authentication** — any local process can call the API and therefore
-  drive the agents. See `KNOWN_ISSUES.md` (KI-005).
+**Residual limitations — redaction is not perfect:**
+- Secrets in a format no pattern knows are missed unless an adapter loaded
+  them as literals (only the Gemini routing key is loaded today).
+- A secret longer than the 256-char holdback with no whitespace around it
+  for 16 KiB may be redacted per window rather than whole.
+- An unterminated `BEGIN … PRIVATE KEY` in streamed deltas fails closed: all
+  further streamed text of that step is dropped until an END marker.
+- The final step output is redacted as one string; the full raw transcript is
+  never stored, but agents themselves (and their own CLI logs/config dirs)
+  are outside Meridian's control.
+
+## 5. API authentication & browser exposure (SEC-02, SEC-01)
+
+**Token.** On first start the backend creates `<MERIDIAN_HOME>/auth/api_token`
+(default `~/.meridian/auth/api_token`): 256 random bits, written only after the
+file has a protected DACL with a single full-control ACE for the current user's
+SID (the `auth/` directory likewise; POSIX: 0700/0600). Permissions are
+re-applied on every start. The token is never logged, printed, or returned.
+
+**Every endpoint except `GET /health` requires** `Authorization: Bearer <token>`
+(compared with `hmac.compare_digest`; query-string tokens are ignored). This
+includes sensitive GETs: agents, tasks, executions, logs, SSE stream, reviews,
+analytics, context. `/health` returns only liveness, version and a display path.
+
+**Browser defences** (localhost binding is *not* treated as authentication):
+- `TrustedHostMiddleware` accepts only `127.0.0.1`, `localhost`, `[::1]`
+  (blocks DNS rebinding).
+- `RequestGuard` rejects any HTTP request whose `Origin` is present and not in
+  the explicit allow-list (`MERIDIAN_CORS_ORIGINS`, default
+  `http://localhost:3000`, `http://127.0.0.1:3000`; wildcards refused at
+  startup) and any `Sec-Fetch-Site: cross-site` request → CSRF and
+  cross-origin calls fail before any handler.
+- CORS never allows the `Authorization` header, so a browser page cannot send
+  the token to the backend at all.
+
+**Frontend provisioning flow (backend-for-frontend).** The long-lived token
+never reaches a browser:
+1. The Next.js dashboard runs as the same OS user on the same machine. Its
+   **server side** (route handlers / server actions) reads the token file
+   (`MERIDIAN_HOME/auth/api_token`) at request time.
+2. Browser code calls same-origin Next.js routes (e.g. `/api/meridian/...`);
+   those server routes forward to `http://127.0.0.1:8000/api/v1/...` with the
+   `Authorization` header added server-side. No `Origin` header is sent from
+   the server, so `RequestGuard` does not apply; the bearer token does.
+3. For live streams the browser asks a same-origin Next.js route, which calls
+   `POST /api/v1/executions/{id}/ws-ticket` with the bearer token and returns
+   **only the ticket** to the browser.
+Arbitrary websites cannot obtain the token: they cannot read the file, cannot
+read the dashboard's server responses cross-origin, and are rejected by the
+Origin guard if they call the backend directly.
+
+**WebSockets (SEC-01).** `WS /ws/executions/{id}` checks, *before accepting*:
+1. `Origin` present, well-formed, in the allow-list → else close 4403.
+2. Subprotocols include `meridian.v1` and exactly one `meridian.ticket.<ticket>`
+   whose ticket is valid, unexpired (60 s), bound to this execution, and not yet
+   used → else close 4401. Tickets are single-use (consumed even when invalid)
+   and stored only as SHA-256 hashes.
+3. Execution exists → else 4404.
+The ticket rides in `Sec-WebSocket-Protocol`, not the URL, so it does not land
+in access logs or history; the long-lived token is never accepted on a WebSocket.
+Browser usage: `new WebSocket(url, ["meridian.v1", "meridian.ticket." + ticket])`.
+
+**Token operations.**
+- Initialize: automatic on first backend start, or
+  `python -m meridian.security.token_store init` (prints only the file path).
+- Rotate: `python -m meridian.security.token_store rotate` — atomic replace;
+  the running backend picks it up on the next request (mtime check); the
+  dashboard server reads the file per request, so no restart is needed. Do this
+  if the token may have been exposed.
+- Recover: if the file is lost or malformed (requests then fail closed with
+  401), stop the backend, delete `auth/api_token`, start the backend.
 - Responses never contain absolute local paths (home shown as `~`).
 
 ## 6. Pre-Push Secret Scanning
