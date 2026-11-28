@@ -24,7 +24,7 @@ _PATTERNS: tuple[re.Pattern[str], ...] = (
 # Keep the label, hide the value.
 _LABELLED: tuple[re.Pattern[str], ...] = (
     re.compile(r"(?i)(\bbearer\s+)[A-Za-z0-9\-._~+/]{8,}=*"),
-    re.compile(r"(?i)(\b(?:x-api-key|authorization)\s*[:=]\s*)\S{8,}"),
+    re.compile(r"(?i)(\b(?:x-api-key|authorization)\s*[:=]\s*)[^\s\"',;]{8,}"),
     re.compile(
         r"""(?i)(\b[A-Z0-9_]*(?:API_KEY|APIKEY|TOKEN|SECRET|PASSWORD|PASSWD)\b["']?\s*[:=]\s*["']?)[^\s"',;]{6,}"""
     ),
