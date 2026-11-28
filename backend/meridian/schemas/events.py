@@ -1,20 +1,31 @@
-"""Schemas for real-time WebSocket and Server-Sent Events streaming."""
-
-from __future__ import annotations
+"""WebSocket / SSE frame schema (API_CONTRACTS.md §3 Live Streaming)."""
 
 from datetime import datetime, timezone
-from typing import Any, Dict, Optional
+from typing import Any
+
 from pydantic import BaseModel, Field
 
 from meridian.schemas.enums import StreamEventType
 
 
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).isoformat()
+
 
 class StreamEventFrame(BaseModel):
-    """Uniform event envelope dispatched to connected frontend clients."""
+    """``{type, payload, timestamp}`` exactly as the contract specifies.
+
+    ``payload`` always carries ``execution_id``; log frames also carry ``seq``.
+    """
+
     type: StreamEventType
-    execution_id: str
-    step_id: Optional[str] = None
-    agent_id: Optional[str] = None
-    payload: Dict[str, Any] = Field(default_factory=dict)
-    timestamp: str = Field(default_factory=lambda: datetime.now(timezone.utc).isoformat())
+    payload: dict[str, Any] = Field(default_factory=dict)
+    timestamp: str = Field(default_factory=_now_iso)
+
+
+class HealthResponse(BaseModel):
+    status: str
+    service: str
+    version: str
+    meridian_home: str
+    database: str

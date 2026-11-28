@@ -1,19 +1,19 @@
-"""Task schemas for Meridian API."""
+"""Task schemas (API_CONTRACTS.md §3)."""
 
 from datetime import datetime
 from typing import Any
 
-from pydantic import BaseModel, Field
+from pydantic import BaseModel, Field, model_validator
 
-from meridian.schemas.agents import AgentId
-from meridian.schemas.executions import ExecutionMode, ExecutionStatus, ExecutionSummary
+from meridian.schemas.enums import AgentId, ExecutionMode, ExecutionStatus
+from meridian.schemas.executions import ExecutionDetail
 
 
 class TaskCreateRequest(BaseModel):
-    """Request payload for POST /api/v1/tasks."""
+    """POST /api/v1/tasks."""
 
     title: str = Field(..., min_length=1, max_length=256)
-    prompt: str = Field(..., min_length=1)
+    prompt: str = Field(..., min_length=1, max_length=100_000)
     mode: ExecutionMode = ExecutionMode.SINGLE
     primary_agent: AgentId | None = None
     reviewer_agent: AgentId | None = None
@@ -21,10 +21,20 @@ class TaskCreateRequest(BaseModel):
     auto_start: bool = True
     metadata: dict[str, Any] = Field(default_factory=dict)
 
+    @model_validator(mode="after")
+    def _validate_mode(self) -> "TaskCreateRequest":
+        if (
+            self.reviewer_agent is not None
+            and self.primary_agent is not None
+            and self.reviewer_agent == self.primary_agent
+        ):
+            raise ValueError("reviewer_agent must differ from primary_agent")
+        if len(set(self.target_agents)) != len(self.target_agents):
+            raise ValueError("target_agents must not contain duplicates")
+        return self
+
 
 class TaskSummary(BaseModel):
-    """Summary representation of a task."""
-
     id: str
     title: str
     prompt: str
@@ -37,14 +47,12 @@ class TaskSummary(BaseModel):
 
 
 class TaskCreateResponse(BaseModel):
-    """Response payload for POST /api/v1/tasks."""
+    """201 response. ``execution`` is a full ExecutionDetail (dashboard expects reviews[])."""
 
     task: TaskSummary
-    execution: ExecutionSummary
+    execution: ExecutionDetail
 
 
 class TaskListResponse(BaseModel):
-    """Response payload for GET /api/v1/tasks."""
-
     tasks: list[TaskSummary]
     total: int

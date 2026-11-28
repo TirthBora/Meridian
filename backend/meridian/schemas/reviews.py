@@ -1,59 +1,75 @@
-"""Pydantic schemas for inter-agent cross-reviews with invariant validation."""
-
-from __future__ import annotations
+"""Cross-review schemas with the independent-reviewer invariant."""
 
 from datetime import datetime
-from typing import Any, Dict, List, Optional
-from pydantic import BaseModel, Field, model_validator
+from typing import Literal
+
+from pydantic import AliasChoices, BaseModel, Field, model_validator
 
 from meridian.schemas.enums import AgentId, ReviewDecision
 
 
 class ReviewFinding(BaseModel):
-    """Specific observation or defect identified during cross-review."""
-    category: str = Field(..., description="e.g. security, logic, typing, style, performance")
-    severity: str = Field(..., description="info | warning | error | critical")
-    file_path: Optional[str] = Field(None, description="Affected file path if applicable")
-    line_number: Optional[int] = Field(None, description="Affected line number if applicable")
-    description: str = Field(..., description="Clear explanation of the finding")
-    suggestion: Optional[str] = Field(None, description="Remediation suggestion")
+    """A single review finding.
+
+    Canonical shape matches the dashboard (``message``/``file``/``line``). The
+    earlier backend field names (``description``/``file_path``/``line_number``)
+    are still accepted on input for compatibility.
+    """
+
+    severity: Literal["info", "warning", "error"] = "info"
+    message: str = Field(..., min_length=1, validation_alias=AliasChoices("message", "description"))
+    file: str | None = Field(None, validation_alias=AliasChoices("file", "file_path"))
+    line: int | None = Field(None, ge=1, validation_alias=AliasChoices("line", "line_number"))
+    category: str | None = None
+    suggestion: str | None = None
+
+
+def _check_independent(author: AgentId | None, reviewer: AgentId | None) -> None:
+    if author is not None and reviewer is not None and author == reviewer:
+        raise ValueError(
+            f"reviewer_agent ({reviewer.value}) must not equal author_agent ({author.value}); "
+            "self-review is forbidden"
+        )
 
 
 class ReviewCreateRequest(BaseModel):
-    """Request payload for submitting a cross-review."""
-    execution_id: str = Field(..., description="Execution identifier")
-    step_id: Optional[str] = Field(None, description="Optional step identifier")
-    author_agent: AgentId = Field(..., description="Agent that produced the work")
-    reviewer_agent: AgentId = Field(..., description="Independent agent conducting review")
-    decision: ReviewDecision = Field(..., description="approved | changes_requested | rejected")
-    summary: str = Field(..., min_length=1, description="Overview of review conclusions")
-    findings: List[ReviewFinding] = Field(default_factory=list, description="Specific findings list")
+    """POST /api/v1/reviews."""
+
+    execution_id: str
+    step_id: str | None = None
+    author_agent: AgentId
+    reviewer_agent: AgentId
+    decision: ReviewDecision = ReviewDecision.PENDING
+    summary: str = ""
+    findings: list[ReviewFinding] = Field(default_factory=list)
 
     @model_validator(mode="after")
-    def verify_independent_reviewer(self) -> ReviewCreateRequest:
-        """Enforce core architectural invariant: reviewer cannot be the author."""
-        if self.author_agent == self.reviewer_agent:
-            raise ValueError(
-                f"Cross-review invariant violation: reviewer_agent ({self.reviewer_agent}) "
-                f"must not equal author_agent ({self.author_agent}). Self-reviews are forbidden."
-            )
+    def _independent(self) -> "ReviewCreateRequest":
+        _check_independent(self.author_agent, self.reviewer_agent)
         return self
 
 
+class ReviewUpdateRequest(BaseModel):
+    """PATCH /api/v1/reviews/{review_id}. Agents cannot be changed after creation."""
+
+    decision: ReviewDecision | None = None
+    summary: str | None = None
+    findings: list[ReviewFinding] | None = None
+
+
 class ReviewRecord(BaseModel):
-    """Complete cross-review record returned by API."""
     id: str
     execution_id: str
-    step_id: Optional[str] = None
+    step_id: str | None = None
     author_agent: AgentId
     reviewer_agent: AgentId
     decision: ReviewDecision
     summary: str
-    findings: List[ReviewFinding] = Field(default_factory=list)
+    findings: list[ReviewFinding] = Field(default_factory=list)
     created_at: datetime
+    updated_at: datetime
 
 
 class ReviewListResponse(BaseModel):
-    """Response envelope for GET /api/v1/reviews."""
-    reviews: List[ReviewRecord]
+    reviews: list[ReviewRecord]
     total: int
