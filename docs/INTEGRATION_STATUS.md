@@ -8,7 +8,7 @@
 |---|---|
 | Branch | `recovery/claude-backend` (local only; from local `cd74e4f`, not from the older remote branch) |
 | Worktree | `~/meridian-worktrees/claude-backend-recovery` |
-| Commits | 53 by Claude Pro (incl. this record); none pushed or merged |
+| Commits | 55 by Claude Pro (incl. the tracker commit); none pushed or merged |
 | Tests | 98 passed, 0 failed, 0 skipped (`cd backend && pytest`) |
 | Live adapters | cpro / Gemini-backed claude / agy each replied `MERIDIAN_ADAPTER_OK` under sanitized envs |
 | Original Claude worktree | untouched: HEAD `cd74e4f`, 8 uncommitted paths preserved; backup in `~/.meridian/backups/` |
