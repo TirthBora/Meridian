@@ -8,16 +8,21 @@ Guarantees:
 - Output is read in chunks; lines longer than ``max_line_chars`` are cut and
   total forwarded output is capped at ``max_bytes`` (the pipe keeps draining so
   the child never blocks).
-- Timeout and cancellation kill the whole process tree. On Windows the tree is
-  enumerated from a Toolhelp snapshot (parent-PID links, validated by creation
-  time so a reused PID is never mistaken for a descendant) and every member is
-  terminated. A Job Object is used as an extra net, but is NOT relied upon:
-  verified 2026-11-28 that when Meridian itself runs inside a job permitting
-  silent breakaway (as under some terminals/agent hosts), grandchildren escape
-  a nested job. On POSIX the child leads its own session; the group is killed.
+- Timeout and cancellation kill the whole process tree. On Windows two
+  independent mechanisms are used (each verified alone by tests/test_process.py):
+  1. Tree walk: descendants are enumerated from a Toolhelp snapshot
+     (parent-PID links, creation-time checked so a reused PID is never
+     mistaken for a descendant), sampled every 0.5s during the run, and all
+     terminated. Alone, this reliably covers cancel and timeout of a live tree.
+  2. Job Object (KILL_ON_JOB_CLOSE), terminated on kill and closed after the
+     run. This is the only guard for an orphan whose intermediate parent
+     exited between two tree samples.
+  Known limit: processes started by Microsoft Store-packaged executables are
+  placed in a package job and can escape (2), so such fast orphans may survive.
+  On POSIX the child leads its own session; the process group is killed.
 - When the root process exits but a leftover descendant still holds the output
-  pipes, the leftovers are reaped after a short grace period instead of
-  hanging the run until timeout.
+  pipes, the run reaps known leftovers after a grace period and then stops
+  reading, instead of hanging until the timeout.
 """
 
 from __future__ import annotations
