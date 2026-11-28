@@ -3,9 +3,40 @@
 **Project:** MERIDIAN — Unified Intelligence Infrastructure  
 **Tagline:** Multiple Minds. One Intelligence.
 
+> **Status:** PROPOSAL — updated by Claude Pro (`cpro`) on `recovery/claude-backend`
+> to reflect the three real agent environments. Requires independent review by
+> the Gemini-backed agent (architecture/security) and Antigravity (frontend
+> integration) before it is treated as agreed.
+
+## 0. The Three Agent Environments (verified 2026-11-28)
+
+Agent ids name role slots, not executables. `claude` and `cpro` run the same
+Claude Code binary but are **separate identities** with different config
+directories, credentials, providers, models and cost semantics. Gemini CLI is
+not part of this setup.
+
+| Agent id | Environment | Launch | Adapter | Provider / model (as reported) | Role |
+|---|---|---|---|---|---|
+| `claude` | Claude Pro | `cpro` | `ClaudeProAdapter` | Anthropic, `claude-opus-5-5` | Lead architect, backend, orchestration, MCP, integration |
+| `gemini` | Gemini-backed Claude Code | `claude` | `GeminiBackedClaudeAdapter` | Vertex AI via local LiteLLM, `gemini-3.8-flash` | Research, security, independent review, validation, optimization |
+| `antigravity` | Antigravity Pro | `agy` | `AntigravityAdapter` | Antigravity; model **not reported** (unverified) | Frontend, UI/UX, dashboard, frontend integration |
+
+How each is launched (details: `CLI_VERIFICATION.md`, `SECURITY.md`):
+- **cpro** — Meridian reproduces the `claude-pro.cmd` wrapper's environment
+  (`CLAUDE_CONFIG_DIR=~/.claude-pro`, no `ANTHROPIC_*` routing) and runs the
+  Claude Code binary directly; the `.cmd` is never launched (cmd.exe would
+  re-parse the prompt).
+- **claude (Gemini-backed)** — Claude Code with its default profile and
+  `ANTHROPIC_BASE_URL`/key read from the user's persistent (User-scope)
+  environment at launch, never inherited from Meridian's own process.
+  Default `--model gemini-3.8-flash --effort high`, configurable.
+- **agy** — native binary, own login, nothing added to its environment.
+
 ## 1. System Overview
 
-Meridian coordinates three specialized AI engineering agents (`claude`, `gemini`, `antigravity`) through a unified FastAPI orchestration backend, an MCP server, a SQLite persistence layer, and a monochrome Next.js dashboard.
+Meridian coordinates the three agents above through a FastAPI orchestration
+backend, a SQLite persistence layer, and a monochrome Next.js dashboard. An MCP
+server is planned but **not yet implemented**.
 
 ```
 +-------------------------------------------------------------------+
@@ -26,15 +57,20 @@ Meridian coordinates three specialized AI engineering agents (`claude`, `gemini`
 |  +------+-----------------+-----------------------+------------+   |
 |         |                 |                       |                |
 |  +------v-------+  +------v-------+  +------------v------------+   |
-|  | Claude       |  | Gemini       |  | Antigravity             |   |
-|  | CLI Adapter  |  | CLI Adapter  |  | CLI Adapter             |   |
+|  | ClaudePro    |  | GeminiBacked |  | Antigravity             |   |
+|  | Adapter      |  | ClaudeAdapter|  | Adapter                 |   |
+|  | (cpro)       |  | (claude)     |  | (agy)                   |   |
 |  +------+-------+  +------+-------+  +------------+------------+   |
-|         |                 |                       |                |
+|         |   ProcessRunner: sanitized env, bounded output,         |
+|         |   timeout/cancel with process-tree cleanup               |
 |  +------v-----------------v-----------------------v------------+   |
-|  |  SQLite (~/.meridian/meridian.db)  |  MCP Server (stdio)    |   |
+|  |  SQLite (~/.meridian/meridian.db, Alembic)  | MCP (planned) |   |
 |  +-------------------------------------------------------------+   |
 +-------------------------------------------------------------------+
 ```
+
+Each adapter launches its CLI with cwd = its own worktree, after verifying the
+worktree is on the agent's assigned branch.
 
 ## 2. Repository Layout
 
@@ -42,23 +78,23 @@ Meridian coordinates three specialized AI engineering agents (`claude`, `gemini`
 meridian/
 ├── backend/
 │   ├── pyproject.toml
+│   ├── alembic.ini, alembic/    # versioned migrations (async env)
 │   ├── meridian/
 │   │   ├── __init__.py
-│   │   ├── main.py              # FastAPI app factory & lifespan
-│   │   ├── config.py            # MeridianSettings (~/.meridian/)
-│   │   ├── db/                  # SQLAlchemy models & session
-│   │   ├── schemas/             # Pydantic v2 API contracts
-│   │   ├── adapters/            # Base, Claude, Gemini, Antigravity CLI adapters
-│   │   ├── orchestration/       # Decomposer, router, scheduler, modes, reviews
+│   │   ├── main.py              # create_app(): migrate, seed, recover, routers
+│   │   ├── config.py            # MeridianSettings (~/.meridian/), per-agent routing
+│   │   ├── db/                  # base.py (the ONLY Base), session.py (async),
+│   │   │                        # models/ (one package), seed.py, migrate.py
+│   │   ├── schemas/             # Pydantic v2 contracts; enums.py owns all enums
+│   │   ├── adapters/            # base.py contract, process.py runner, workspace.py,
+│   │   │                        # executables.py, claude_code.py parser,
+│   │   │                        # claude_pro.py, gemini_backed.py, antigravity.py
+│   │   ├── orchestration/       # decomposer, router, prompts, review_parser,
+│   │   │                        # scheduler, event_bus
 │   │   ├── security/            # Env sanitizer, secret redactor, path guard
-│   │   ├── mcp/                 # MCP server exposing Meridian tools
-│   │   └── api/                 # FastAPI routers & WebSocket/SSE handlers
-│   └── tests/
-│       ├── unit/
-│       ├── api/
-│       ├── security/
-│       ├── integration/
-│       └── performance/
+│   │   ├── mcp/                 # (planned) MCP server exposing Meridian tools
+│   │   └── api/                 # state, serializers, routes/ (REST, SSE, WS)
+│   └── tests/                   # flat pytest suite + fakes/ (recorded CLI streams)
 ├── frontend/
 │   ├── package.json
 │   └── src/
@@ -73,5 +109,29 @@ meridian/
 ## 3. Isolation Boundaries
 
 - **Config & State**: Stored exclusively under `~/.meridian/` (`MERIDIAN_HOME` override for tests).
-- **Subprocess Environment**: Each CLI adapter spawns subprocesses with `shell=False`, an explicit environment allowlist, and the agent's assigned working directory.
-- **No Cross-Contamination**: Meridian never reads or modifies Catalyst, `~/.claude/`, `~/.gemini/`, or global Git config.
+- **Subprocess Environment**: No agent inherits Meridian's environment. Each gets
+  an allow-list of OS essentials plus only its own additions (see `SECURITY.md`).
+  This is required, not cosmetic: a Meridian started from inside a `cpro`
+  session carries `CLAUDE_CONFIG_DIR=~/.claude-pro`, which would silently turn
+  the Gemini-backed `claude` into Claude Pro.
+- **Process launch**: argv lists via `create_subprocess_exec` (no shell); `.cmd`/`.bat`
+  refused; output bounded; timeout/cancel kill the whole process tree.
+- **No Cross-Contamination**: Meridian never writes to Catalyst, any agent's
+  config directory (`~/.claude/`, `~/.claude-pro/`, Antigravity's), the user's
+  environment, or global Git config. It *reads* only the User-scope routing
+  variables needed to launch the Gemini-backed agent.
+
+## 4. Orchestration
+
+- **Plan**: each execution mode becomes a step graph (`decomposer.plan`):
+  single → 1 step; parallel → N independent; pipeline → chain; cross_review →
+  execute + review (reviewer ≠ author); consensus → N independent + synthesize.
+- **Route**: if no primary agent is given, `router.route` picks one from role
+  keywords in the task text, skipping agents whose last probe was unavailable.
+- **Run**: the scheduler runs ready steps concurrently (one at a time per
+  agent, since each agent has one worktree), persists every event as a
+  redacted, seq-ordered log row, and publishes it to SSE/WebSocket clients.
+- **Review**: a review step's verdict is taken only from an explicit first-line
+  `APPROVED` / `CHANGES_REQUESTED` / `REJECTED`; otherwise it stays `pending`.
+- **Context**: shared-context entries for an execution, and clipped outputs of
+  dependency steps, are included in later prompts (token-bounded).
