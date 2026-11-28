@@ -1,72 +1,53 @@
-"""Async in-memory event bus for live WebSocket and SSE streaming."""
+"""In-process pub/sub for live execution frames (WebSocket and SSE share it).
+
+Frames follow the contract: ``{"type", "payload", "timestamp"}``; payload
+always carries ``execution_id``. Each subscriber has a bounded queue; when a
+slow client's queue is full the oldest frame is dropped and the client can
+backfill from ``GET /executions/{id}/logs?after_seq=``, since every log frame
+carries its persisted ``seq``.
+"""
+
+from __future__ import annotations
 
 import asyncio
 from collections import defaultdict
-from dataclasses import dataclass
-from datetime import datetime, timezone
 from typing import Any
 
+from meridian.schemas.enums import StreamEventType
+from meridian.schemas.events import StreamEventFrame
 
-@dataclass(frozen=True)
-class StreamEvent:
-    """Envelope matching API_CONTRACTS.md WebSocket & SSE frame format."""
-
-    type: str  # "log" | "step_update" | "execution_status" | "heartbeat"
-    payload: dict[str, Any]
-    timestamp: str
-
-    def to_dict(self) -> dict[str, Any]:
-        """Serialize to JSON-compatible dictionary."""
-        return {
-            "type": self.type,
-            "payload": self.payload,
-            "timestamp": self.timestamp,
-        }
+QUEUE_SIZE = 1000
 
 
 class EventBus:
-    """Pub/sub fan-out bus keyed by execution_id."""
-
     def __init__(self) -> None:
-        self._subscribers: dict[str, set[asyncio.Queue[StreamEvent]]] = defaultdict(set)
+        self._subscribers: dict[str, set[asyncio.Queue[dict[str, Any]]]] = defaultdict(set)
 
-    def subscribe(self, execution_id: str) -> asyncio.Queue[StreamEvent]:
-        """Register a subscriber queue for an execution_id."""
-        queue: asyncio.Queue[StreamEvent] = asyncio.Queue(maxsize=500)
+    def subscribe(self, execution_id: str) -> asyncio.Queue[dict[str, Any]]:
+        queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue(maxsize=QUEUE_SIZE)
         self._subscribers[execution_id].add(queue)
         return queue
 
-    def unsubscribe(
-        self, execution_id: str, queue: asyncio.Queue[StreamEvent]
-    ) -> None:
-        """Remove a subscriber queue."""
-        subs = self._subscribers.get(execution_id)
-        if subs is None:
+    def unsubscribe(self, execution_id: str, queue: asyncio.Queue[dict[str, Any]]) -> None:
+        subscribers = self._subscribers.get(execution_id)
+        if subscribers is None:
             return
-        subs.discard(queue)
-        if not subs:
+        subscribers.discard(queue)
+        if not subscribers:
             self._subscribers.pop(execution_id, None)
 
-    async def publish(
-        self,
-        execution_id: str,
-        event_type: str,
-        payload: dict[str, Any],
-    ) -> StreamEvent:
-        """Publish an event to all active subscribers of execution_id."""
-        event = StreamEvent(
-            type=event_type,
-            payload=payload,
-            timestamp=datetime.now(timezone.utc).isoformat(),
-        )
+    def subscriber_count(self, execution_id: str) -> int:
+        return len(self._subscribers.get(execution_id, ()))
+
+    def publish(self, execution_id: str, event_type: StreamEventType, payload: dict[str, Any]) -> dict[str, Any]:
+        frame = StreamEventFrame(
+            type=event_type, payload={"execution_id": execution_id, **payload}
+        ).model_dump(mode="json")
         for queue in list(self._subscribers.get(execution_id, ())):
             if queue.full():
                 try:
                     queue.get_nowait()
                 except asyncio.QueueEmpty:
                     pass
-            try:
-                queue.put_nowait(event)
-            except asyncio.QueueFull:
-                pass
-        return event
+            queue.put_nowait(frame)
+        return frame
