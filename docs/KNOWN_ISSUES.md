@@ -1,22 +1,90 @@
 # Meridian Known Issues & Operational Constraints
 
 This document tracks known constraints, workarounds, and resolved engineering issues.
+Updated by Claude Pro (`cpro`) on `recovery/claude-backend`.
 
 ---
 
 ## 1. Active Constraints & Mitigations
 
-### KI-001: Windows Process Group Termination
-- **Component:** Backend CLI Adapters (`subprocess`)
-- **Description:** On Windows, terminating a parent CLI process does not automatically kill its spawned child processes unless created with `CREATE_NEW_PROCESS_GROUP`.
-- **Mitigation:** In `ProcessManager`, spawn Windows subprocesses with `creationflags=subprocess.CREATE_NEW_PROCESS_GROUP` and use `taskkill /F /T /PID <pid>` on forced termination.
+### KI-001: Windows process-tree cleanup has one gap
+- **Component:** `meridian/adapters/process.py`
+- **Description:** Cancel/timeout kill the full tree via a Toolhelp tree walk
+  (verified alone in tests) plus a Job Object. An orphan whose intermediate
+  parent exits between two 0.5 s tree samples is caught **only** by the Job
+  Object. Processes started by Microsoft Store-packaged executables are placed
+  in their own package job and can escape it, so such fast orphans may survive.
+  `claude.exe` and `agy.exe` are regular executables.
+- **Mitigation:** Run the backend with a non-Store Python; leftover descendants
+  that hold the output pipes are reaped after a grace period.
 
 ### KI-002: GitHub Fine-Grained Personal Access Token Scoping
 - **Component:** Git / GitHub CLI
 - **Description:** Fine-grained PATs require explicit repository inclusion or "All repositories" with "Contents: Read and write" to push commits and manage branches.
 - **Resolution:** Token scopes verified and confirmed active with repository-level write permissions.
 
-### KI-003: Subprocess Standard Output Buffering
-- **Component:** CLI Adapters streaming handler
-- **Description:** Some CLI tools buffer stdout when piped, causing delayed log updates in real-time monitors.
-- **Mitigation:** Force unbuffered execution where supported (e.g. `PYTHONUNBUFFERED=1`) and use non-blocking asynchronous line readers.
+### KI-003: Pause does not suspend a running step
+- **Description:** `pause` stops new steps from starting; a CLI step already
+  running continues to completion. Use `cancel` to stop it.
+
+### KI-004: Prompt length limit
+- **Description:** Prompts are passed as argv; Windows limits command lines to
+  ~32k chars, so prompts over `MERIDIAN_MAX_PROMPT_CHARS` (default 24,000) are
+  rejected before launch. Dependency outputs are clipped to stay within it.
+
+### KI-005: API has no authentication
+- **Description:** Any local process can call the API (and therefore run agents
+  under the user's accounts). Mitigated only by binding to `127.0.0.1` and
+  restricted CORS. Needs a decision (e.g. a local bearer token) — flagged for
+  the Gemini-backed security review.
+
+### KI-006: Model identity is not verifiable for agy
+- **Description:** agy reports tokens but not its model, so the Antigravity
+  agent's `model` stays null / `model_verified=false`. Claude Pro and
+  Gemini-backed models are taken from the CLI's own stream (`message.model`).
+
+### KI-007: Cost figures are partial by design
+- **Description:** Claude Pro's `total_cost_usd` is an API-list-price estimate
+  (billing is the subscription); the Gemini-backed figure is computed by Claude
+  Code at Anthropic prices and is discarded; agy reports no cost. Totals cover
+  `estimated` records only and responses flag `cost_is_partial`.
+
+### KI-008: Claude Code warns about the Gemini model name
+- **Description:** Running the Gemini-backed agent with `--model gemini-3.8-flash`
+  prints `[claude-code:unrecognized_model] {"model":"gemini-3.8-flash",...}` on
+  stderr (logged as a stderr line). The request is still served correctly by
+  the LiteLLM proxy. Using a mapped alias such as `claude-sonnet-5-5` would
+  avoid the warning but hides the real model in configuration.
+
+### KI-009: Gemini-backed agent depends on the local proxy
+- **Description:** If the LiteLLM proxy (default `localhost:4000`) is down, the
+  `gemini` agent's probe reports `degraded` and its runs fail.
+
+### KI-010: MCP server not implemented
+- **Description:** The MCP server in the architecture is planned only;
+  inter-agent context currently flows through `/api/v1/context` and prompts.
+
+### KI-011: SQLite write concurrency
+- **Description:** Each log line is its own short write transaction (WAL +
+  5 s busy timeout). Very chatty parallel runs could contend; batching is a
+  possible optimisation.
+
+### KI-012: Dashboard types pending alignment
+- **Description:** The backend returns both contract and dashboard field names
+  (see `API_COMPAT.md`); the dashboard should treat `ReviewRecord.step_id` as nullable.
+
+## 2. Resolved
+
+### R-001: Duplicate models, Bases and enums (recovered 2026-11-28)
+Two model layers (async package vs uncommitted sync module, each with its own
+`Base`), two/three copies of each enum, and adapters importing names that did
+not exist were consolidated on `recovery/claude-backend`.
+
+### R-002: agy argument order (2026-11-28)
+agy's `-p` takes the prompt as its value; the adapter now keeps them adjacent.
+Found by a live run under the sanitized environment.
+
+### R-003: Windows `ProcessManager` (superseded)
+The former `ProcessManager` (`taskkill` only after the root could already be
+dead, thread-pool readline, `os.environ`-derived env) was replaced by
+`ProcessRunner`.
