@@ -50,6 +50,12 @@ export interface AgentSummary {
   branch: string;
   worktree_path: string;
   capabilities: string[];
+  provider?: string;
+  model?: string | null;
+  model_verified?: boolean;
+  auth_profile?: string;
+  health_detail?: string;
+  last_probed_at?: string | null;
 }
 
 export interface TaskSummary {
@@ -65,6 +71,7 @@ export interface ExecutionStep {
   id: string;
   execution_id: string;
   step_index: number;
+  step_order?: number;
   name: string;
   agent_id: AgentId;
   status: StepStatus;
@@ -75,6 +82,7 @@ export interface ExecutionStep {
   started_at?: string | null;
   completed_at?: string | null;
   output_summary?: string | null;
+  output_text?: string | null;
   error_message?: string | null;
 }
 
@@ -83,6 +91,7 @@ export interface UsageSummary {
   output_tokens: number;
   estimated_cost_usd: number;
   duration_ms: number;
+  cost_bases?: Record<string, string>;
 }
 
 export interface ExecutionSummary {
@@ -149,7 +158,7 @@ export interface ReviewFinding {
 export interface ReviewRecord {
   id: string;
   execution_id: string;
-  step_id: string;
+  step_id: string | null;
   author_agent: AgentId;
   reviewer_agent: AgentId;
   decision: ReviewDecision;
@@ -161,7 +170,7 @@ export interface ReviewRecord {
 
 export interface CreateReviewRequest {
   execution_id: string;
-  step_id: string;
+  step_id: string | null;
   author_agent: AgentId;
   reviewer_agent: AgentId;
   decision: ReviewDecision;
@@ -194,6 +203,7 @@ export interface AnalyticsSummary {
   total_estimated_cost_usd: number;
   avg_duration_ms: number;
   by_agent: AgentAnalytics[];
+  cost_is_partial?: boolean;
 }
 
 export interface SharedContextEntry {
