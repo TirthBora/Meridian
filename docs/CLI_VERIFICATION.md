@@ -75,3 +75,25 @@ Wall-clock times: `gemini` ≈ 6–7 s, `cpro` ≈ 5–8 s, `agy` ≈ 13 s.
 2. **PowerShell shims.** Passing an argument *array* to an npm `.ps1` shim
    flattens it into one string. Adapters must call executables directly with
    argv lists.
+3. **agy's `-p` takes a value.** Unlike Claude Code (boolean `-p`, positional
+   prompt), `agy -p --output-format stream-json "<prompt>"` fails with
+   `Error: -p took "--output-format" as its prompt…`. The prompt must follow
+   `-p` directly: `agy --output-format stream-json -p "<prompt>"`.
+4. **Claude Code flags the Gemini model name.** With `--model gemini-3.8-flash`
+   the Gemini-backed run prints `[claude-code:unrecognized_model]` on stderr
+   but is served correctly by the proxy.
+
+## Adapter re-verification (sanitized environments)
+
+Re-run on 2026-11-28 through Meridian's own adapters (`recovery/claude-backend`),
+each with its allow-listed environment, in an **empty temporary directory**
+(not an agent worktree; branch validation disabled for this check only),
+same harmless prompt:
+
+| Adapter | `--version` | Reply | Model from stream | Tokens in/out | Cost basis | Dir left empty |
+|---|---|---|---|---|---|---|
+| `ClaudeProAdapter` | `2.1.332 (Claude Code)` | `MERIDIAN_ADAPTER_OK` | `claude-opus-5-5` | 2 / 19 | estimated (0.105) | yes |
+| `GeminiBackedClaudeAdapter` | `2.1.332 (Claude Code)`, proxy alive | `MERIDIAN_ADAPTER_OK` | `gemini-3.8-flash` | 3965 / 74 | unreliable (stored 0) | yes |
+| `AntigravityAdapter` | `1.5.19` | `MERIDIAN_ADAPTER_OK` | not reported | 14706 / 108 (+100 thinking) | unavailable | yes |
+
+The first agy run failed (pitfall 3) and was fixed before this table was recorded.
