@@ -3,18 +3,11 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from enum import Enum
 from typing import Any, Dict, Optional
 from pydantic import BaseModel, Field
 
+from meridian.schemas.enums import StreamEventType
 
-class StreamEventType(str, Enum):
-    """Event types broadcast over WebSocket/SSE."""
-    LOG = "log"
-    STEP_UPDATE = "step_update"
-    EXECUTION_STATUS = "execution_status"
-    HEARTBEAT = "heartbeat"
-    REVIEW_SUBMITTED = "review_submitted"
 
 
 class StreamEventFrame(BaseModel):

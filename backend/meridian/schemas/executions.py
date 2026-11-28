@@ -1,44 +1,13 @@
 """Execution run, step, and log schemas."""
 
 from datetime import datetime
-from enum import Enum
-
 from pydantic import BaseModel, Field
 
-from meridian.schemas.agents import AgentId
+from meridian.schemas.enums import AgentId, ExecutionMode, ExecutionStatus, StepStatus
 from meridian.schemas.reviews import ReviewRecord
 
 
-class ExecutionMode(str, Enum):
-    """Supported orchestration execution modes."""
 
-    SINGLE = "single"
-    PARALLEL = "parallel"
-    PIPELINE = "pipeline"
-    CROSS_REVIEW = "cross_review"
-    CONSENSUS = "consensus"
-
-
-class ExecutionStatus(str, Enum):
-    """Lifecycle status of a task or execution run."""
-
-    PENDING = "pending"
-    RUNNING = "running"
-    PAUSED = "paused"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    CANCELLED = "cancelled"
-
-
-class StepStatus(str, Enum):
-    """Lifecycle status of an individual execution step."""
-
-    PENDING = "pending"
-    RUNNING = "running"
-    COMPLETED = "completed"
-    FAILED = "failed"
-    SKIPPED = "skipped"
-    CANCELLED = "cancelled"
 
 
 class ExecutionStepSummary(BaseModel):

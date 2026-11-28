@@ -1,26 +1,11 @@
 """Agent schemas and shared enums."""
 
 from datetime import datetime
-from enum import Enum
-
 from pydantic import BaseModel, Field
 
-
-class AgentId(str, Enum):
-    """Canonical agent identifiers."""
-
-    CLAUDE = "claude"
-    GEMINI = "gemini"
-    ANTIGRAVITY = "antigravity"
+from meridian.schemas.enums import AgentHealth, AgentId
 
 
-class AgentHealth(str, Enum):
-    """Live health state of an agent CLI."""
-
-    READY = "ready"
-    BUSY = "busy"
-    UNAVAILABLE = "unavailable"
-    DEGRADED = "degraded"
 
 
 class AgentSummary(BaseModel):
