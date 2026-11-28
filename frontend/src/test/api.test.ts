@@ -1,0 +1,177 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import {
+  ApiError,
+  meridianApi,
+  registerAuthTokenProvider,
+} from "@/lib/api";
+import type { CreateReviewRequest, CreateTaskRequest } from "@/lib/types";
+
+describe("meridianApi Client", () => {
+  const originalFetch = global.fetch;
+
+  beforeEach(() => {
+    registerAuthTokenProvider(null);
+  });
+
+  afterEach(() => {
+    global.fetch = originalFetch;
+    vi.restoreAllMocks();
+  });
+
+  it("fetches /health and returns parsed JSON", async () => {
+    const mockHealth = {
+      status: "ok",
+      service: "meridian-backend",
+      version: "0.1.0",
+      meridian_home: "~/.meridian",
+      database: "connected",
+    };
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => mockHealth,
+    });
+
+    const res = await meridianApi.health();
+    expect(res).toEqual(mockHealth);
+    expect(global.fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/health",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          "Content-Type": "application/json",
+        }),
+      })
+    );
+  });
+
+  it("lists agents via GET /api/v1/agents", async () => {
+    const mockAgents = {
+      agents: [
+        {
+          id: "claude",
+          name: "Claude Pro",
+          role: "Backend",
+          cli_command: "cpro",
+          cli_version: "2.1.332",
+          available: true,
+          health: "ready",
+          branch: "agent/claude-backend-orchestration",
+          worktree_path: "~/meridian-worktrees/claude",
+          capabilities: ["backend"],
+        },
+      ],
+    };
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => mockAgents,
+    });
+
+    const res = await meridianApi.listAgents();
+    expect(res.agents).toHaveLength(1);
+    expect(res.agents[0].id).toBe("claude");
+  });
+
+  it("probes an agent with optional deep probe parameter", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ id: "claude", health: "ready" }),
+    });
+
+    await meridianApi.probeAgent("claude", { deep: true });
+    expect(global.fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/api/v1/agents/claude/probe?deep=true",
+      expect.objectContaining({ method: "POST" })
+    );
+  });
+
+  it("creates task and posts JSON payload", async () => {
+    const taskPayload: CreateTaskRequest = {
+      title: "Test Task",
+      prompt: "Execute test suite",
+      mode: "cross_review",
+      primary_agent: "claude",
+      reviewer_agent: "gemini",
+      target_agents: ["claude", "gemini"],
+      auto_start: true,
+      metadata: {},
+    };
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        task: { id: "t1", title: "Test Task", mode: "cross_review" },
+        execution: { id: "e1", status: "running", steps: [] },
+      }),
+    });
+
+    const res = await meridianApi.createTask(taskPayload);
+    expect(res.execution.id).toBe("e1");
+  });
+
+  it("creates review supporting null step_id", async () => {
+    const reviewPayload: CreateReviewRequest = {
+      execution_id: "exec-123",
+      step_id: null, // Critical contract test!
+      author_agent: "claude",
+      reviewer_agent: "gemini",
+      decision: "approved",
+      summary: "Verified architecture and isolation",
+      findings: [],
+    };
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({
+        id: "rev-1",
+        ...reviewPayload,
+        created_at: "2026-11-28T16:00:00Z",
+      }),
+    });
+
+    const res = await meridianApi.createReview(reviewPayload);
+    expect(res.step_id).toBeNull();
+    expect(global.fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/api/v1/reviews",
+      expect.objectContaining({
+        body: JSON.stringify(reviewPayload),
+      })
+    );
+  });
+
+  it("attaches Authorization header when token provider is registered", async () => {
+    registerAuthTokenProvider(() => "test-in-memory-bearer-token");
+
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: true,
+      json: async () => ({ status: "ok" }),
+    });
+
+    await meridianApi.health();
+    expect(global.fetch).toHaveBeenCalledWith(
+      "http://localhost:8000/health",
+      expect.objectContaining({
+        headers: expect.objectContaining({
+          Authorization: "Bearer test-in-memory-bearer-token",
+        }),
+      })
+    );
+  });
+
+  it("throws ApiError with status and isConflict helper on 409", async () => {
+    global.fetch = vi.fn().mockResolvedValue({
+      ok: false,
+      status: 409,
+      json: async () => ({ detail: "Cannot pause completed execution" }),
+    });
+
+    try {
+      await meridianApi.pauseExecution("exec-completed");
+      expect.unreachable();
+    } catch (err) {
+      expect(err).toBeInstanceOf(ApiError);
+      const apiErr = err as ApiError;
+      expect(apiErr.status).toBe(409);
+      expect(apiErr.isConflict()).toBe(true);
+      expect(apiErr.message).toBe("Cannot pause completed execution");
+    }
+  });
+});
