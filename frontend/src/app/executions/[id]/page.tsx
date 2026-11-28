@@ -224,6 +224,18 @@ export default function ExecutionDetailPage() {
         </div>
       ) : null}
 
+      {detail?.lifecycle_note ? (
+        <div className="flex items-start gap-2 rounded border border-amber-600/60 bg-amber-950/20 px-3 py-2 font-mono text-xs text-amber-200">
+          <Badge variant="outline">Lifecycle Notice</Badge>
+          <span>{detail.lifecycle_note}</span>
+          {detail.active_step_ids && detail.active_step_ids.length > 0 ? (
+            <span className="text-amber-400">
+              ({detail.active_step_ids.length} step(s) running in background)
+            </span>
+          ) : null}
+        </div>
+      ) : null}
+
       {error ? (
         <Card className="border-zinc-700 bg-zinc-900/60">
           <p className="font-mono text-xs text-zinc-300">{error}</p>

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getApiBaseUrl, getWsBaseUrl } from "@/lib/api";
+import { getApiBaseUrl, getWsBaseUrl, meridianApi } from "@/lib/api";
 import type { ExecutionLogEntry, StreamEvent } from "@/lib/types";
 
 export type StreamTransport = "websocket" | "sse" | "disconnected";
@@ -141,7 +141,7 @@ export function useExecutionStream({
       };
     };
 
-    const connectWsOrSse = () => {
+    const connectWsOrSse = async () => {
       if (disposed) return;
       if (typeof WebSocket === "undefined") {
         connectSse();
@@ -149,11 +149,34 @@ export function useExecutionStream({
       }
 
       setConnectionState("connecting");
+      let ticket: string | null = null;
+
+      try {
+        const ticketRes = await meridianApi.acquireWsTicket(executionId);
+        ticket = ticketRes.ticket;
+      } catch {
+        if (disposed) return;
+        setStreamError(
+          "WebSocket ticket unavailable. Falling back to authenticated SSE stream..."
+        );
+        connectSse();
+        return;
+      }
+
+      if (disposed) return;
       let opened = false;
       const afterSeqQuery =
         maxSeqRef.current > 0 ? `?after_seq=${maxSeqRef.current}` : "";
       const wsUrl = `${getWsBaseUrl()}/ws/executions/${executionId}${afterSeqQuery}`;
-      ws = new WebSocket(wsUrl);
+
+      try {
+        // Authenticate via documented single-use ticket subprotocol
+        ws = new WebSocket(wsUrl, ["meridian.v1", `meridian.ticket.${ticket}`]);
+      } catch {
+        if (disposed) return;
+        connectSse();
+        return;
+      }
 
       ws.onopen = () => {
         if (disposed) return;
@@ -172,7 +195,9 @@ export function useExecutionStream({
         if (disposed) return;
         if (!opened) {
           ws?.close();
-          setStreamError("WebSocket connection unavailable, falling back to SSE...");
+          setStreamError(
+            "WebSocket connection rejected, falling back to authenticated SSE..."
+          );
           connectSse();
         }
       };
@@ -182,7 +207,9 @@ export function useExecutionStream({
         if (opened) {
           setConnectionState("reconnecting");
           setTransport("disconnected");
-          setStreamError("WebSocket disconnected. Reconnecting in 3s...");
+          setStreamError(
+            "WebSocket disconnected. Acquiring fresh ticket and reconnecting in 3s..."
+          );
           reconnectTimer = setTimeout(connectWsOrSse, 3000);
         }
       };

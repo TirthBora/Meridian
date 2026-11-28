@@ -17,6 +17,7 @@ import type {
   SharedContextEntry,
   TaskSummary,
   UpdateReviewRequest,
+  WsTicketResponse,
 } from "./types";
 
 const DEFAULT_API_URL = "http://localhost:8000";
@@ -35,18 +36,21 @@ export function registerAuthTokenProvider(
 }
 
 export function getApiBaseUrl(): string {
-  return (process.env.NEXT_PUBLIC_API_URL ?? DEFAULT_API_URL).replace(/\/+$/, "");
+  if (process.env.NEXT_PUBLIC_API_URL) {
+    return process.env.NEXT_PUBLIC_API_URL.replace(/\/+$/, "");
+  }
+  // In the browser, route all calls through the secure same-origin server proxy
+  if (typeof window !== "undefined") {
+    return "/api/proxy";
+  }
+  return DEFAULT_API_URL;
 }
 
 export function getWsBaseUrl(): string {
-  const apiUrl = getApiBaseUrl();
-  if (apiUrl.startsWith("https://")) {
-    return apiUrl.replace("https://", "wss://");
+  if (process.env.NEXT_PUBLIC_WS_URL) {
+    return process.env.NEXT_PUBLIC_WS_URL.replace(/\/+$/, "");
   }
-  if (apiUrl.startsWith("http://")) {
-    return apiUrl.replace("http://", "ws://");
-  }
-  return apiUrl;
+  return "ws://127.0.0.1:8000";
 }
 
 export class ApiError extends Error {
@@ -212,6 +216,13 @@ export const meridianApi = {
     const qs = buildQuery(params ?? {});
     return request<{ logs: ExecutionLogEntry[] }>(
       `/api/v1/executions/${executionId}/logs${qs}`
+    );
+  },
+
+  acquireWsTicket(executionId: string): Promise<WsTicketResponse> {
+    return request<WsTicketResponse>(
+      `/api/v1/executions/${executionId}/ws-ticket`,
+      { method: "POST" }
     );
   },
 

@@ -103,11 +103,17 @@ export interface ExecutionSummary {
   started_at: string | null;
   completed_at: string | null;
   steps: ExecutionStep[];
+  active_step_ids?: string[];
+  lifecycle_note?: string | null;
 }
 
 export interface ExecutionDetail extends ExecutionSummary {
   reviews: ReviewRecord[];
   usage_summary?: UsageSummary;
+}
+
+export interface WsTicketResponse {
+  ticket: string;
 }
 
 export interface CreateTaskRequest {
