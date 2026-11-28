@@ -1,7 +1,13 @@
 # Meridian API Contracts (v1)
 
+> **Status:** PROPOSAL — examples and behaviour updated by Claude Pro (`cpro`) on
+> `recovery/claude-backend` to match the implemented backend. Dashboard field
+> differences are resolved in [`API_COMPAT.md`](API_COMPAT.md). Pending review.
+
 Base URL: `http://localhost:8000` (configurable via `NEXT_PUBLIC_API_URL`)  
-All timestamps are ISO-8601 UTC strings. All IDs are UUIDv4 strings.
+All timestamps are ISO-8601 UTC strings. All IDs are UUIDv4 strings.  
+Paths are never returned as absolute local paths; the home directory is shown as `~`.  
+No authentication: the server binds to `127.0.0.1` by default (see `KNOWN_ISSUES.md`).
 
 ## Enums
 
@@ -23,7 +29,7 @@ Response `200`:
   "status": "ok",
   "service": "meridian-backend",
   "version": "0.1.0",
-  "meridian_home": "C:\\Users\\tirth\\.meridian",
+  "meridian_home": "~/.meridian",
   "database": "connected"
 }
 ```
@@ -39,22 +45,33 @@ Response `200`:
   "agents": [
     {
       "id": "claude",
-      "name": "Claude Code",
-      "role": "Backend & Orchestration",
-      "cli_command": "claude",
+      "name": "Claude Pro",
+      "role": "Lead architect, backend, orchestration, MCP, integration",
+      "cli_command": "cpro",
       "cli_version": "2.1.332 (Claude Code)",
       "available": true,
       "health": "ready",
       "branch": "agent/claude-backend-orchestration",
-      "worktree_path": "C:\\Users\\tirth\\meridian-worktrees\\claude-backend-orchestration",
-      "capabilities": ["backend", "orchestration", "code", "refactor"]
+      "worktree_path": "~/meridian-worktrees/claude-backend-orchestration",
+      "capabilities": ["backend", "orchestration", "code", "database", "mcp", "integration"],
+      "last_probed_at": "2026-11-28T17:30:00Z",
+      "provider": "anthropic",
+      "model": "claude-opus-5-5",
+      "model_verified": true,
+      "auth_profile": "claude-pro profile (~/.claude-pro)",
+      "health_detail": null
     }
   ]
 }
 ```
+Agent ids map to environments: `claude` → `cpro`, `gemini` → `claude` (Gemini-backed via LiteLLM), `antigravity` → `agy`.
 
-### `POST /api/v1/agents/{agent_id}/probe`
-Triggers a live CLI capability & version check. Returns updated `AgentSummary`.
+### `POST /api/v1/agents/{agent_id}/probe?deep=false`
+Cheap probe (default): runs `--version` and the provider health check (for
+`gemini`, the LiteLLM proxy's `/health/liveliness`). `deep=true` also runs the
+harmless prompt `Reply with exactly the text MERIDIAN_ADAPTER_OK…` and **spends
+tokens**; only a deep probe sets `model`, and `model_verified` is true only if
+the CLI itself reported the model. Returns the updated `AgentSummary`.
 
 ---
 
@@ -109,20 +126,33 @@ Returns `{ "executions": ExecutionSummary[], "total": number }`.
 Returns `ExecutionDetail` including `steps[]`, `reviews[]`, and `usage_summary`.
 
 ### Execution Lifecycle Controls
-- `POST /api/v1/executions/{execution_id}/start` -> `200 ExecutionDetail`
-- `POST /api/v1/executions/{execution_id}/pause` -> `200 ExecutionDetail`
-- `POST /api/v1/executions/{execution_id}/resume` -> `200 ExecutionDetail`
-- `POST /api/v1/executions/{execution_id}/cancel` -> `200 ExecutionDetail`
-- `POST /api/v1/executions/{execution_id}/retry` -> `200 ExecutionDetail`
+- `POST /api/v1/executions/{execution_id}/start` -> `200 ExecutionDetail` (only `pending`)
+- `POST /api/v1/executions/{execution_id}/pause` -> `200 ExecutionDetail` (only `running`; stops *new* steps from starting — a step already running is not suspended)
+- `POST /api/v1/executions/{execution_id}/resume` -> `200 ExecutionDetail` (only `paused`)
+- `POST /api/v1/executions/{execution_id}/cancel` -> `200 ExecutionDetail` (kills running agent process trees; remaining steps `cancelled`)
+- `POST /api/v1/executions/{execution_id}/retry` -> `200 ExecutionDetail` of a **new** execution of the same task (only `failed`/`cancelled`)
+
+Invalid transitions return `409`; unknown ids `404`. `POST /api/v1/tasks` returns
+`422` when the mode cannot be planned (e.g. cross_review with reviewer = author,
+or the same agent twice in parallel/consensus).
+
+`ExecutionDetail.usage_summary` contains `cost_bases`; `estimated_cost_usd`
+sums only `estimated` records (see §5).
 
 ### `GET /api/v1/executions/{execution_id}/logs`
 Query params: `after_seq?`, `limit?`.  
 Returns `{ "logs": ExecutionLogEntry[] }`.
 
 ### Live Streaming
-- `WS /ws/executions/{execution_id}` — streams JSON frames:
+- `WS /ws/executions/{execution_id}?after_seq=N` — streams JSON frames:
   `{ "type": "log" | "step_update" | "execution_status" | "heartbeat", "payload": { ... }, "timestamp": "..." }`
-- `GET /api/v1/executions/{execution_id}/stream` — Server-Sent Events (`text/event-stream`) with identical event payloads.
+- `GET /api/v1/executions/{execution_id}/stream?after_seq=N` — Server-Sent Events (`text/event-stream`) with identical frames; log frames carry `id: <seq>` and `Last-Event-ID` is honoured.
+
+Both first replay persisted log frames after `after_seq`, then the current
+`execution_status`, then live frames; both close after a terminal
+`execution_status`. Every payload contains `execution_id`; log payloads contain
+`seq, step_id, agent_id, level, source, stream, message, timestamp`. Heartbeats
+are sent every 15 s of silence. Unknown executions: SSE `404`, WS close `4404`.
 
 ---
 
@@ -134,6 +164,12 @@ Returns `{ "reviews": ReviewRecord[], "total": number }`.
 
 ### `POST /api/v1/reviews`
 Create or submit a cross-review. **Invariant:** `reviewer_agent` MUST NOT equal `author_agent` (`422` if violated).
+If `step_id` is given it must belong to `execution_id` and have been executed by
+`author_agent` (`422` otherwise). Findings use `{severity: info|warning|error,
+message, file?, line?, category?, suggestion?}`; `description`/`file_path`/`line_number`
+are accepted as input aliases. Automated cross_review executions create their
+review row themselves; the verdict is `pending` unless the reviewer's first line
+is exactly `APPROVED`, `CHANGES_REQUESTED` or `REJECTED`.
 Request:
 ```json
 {
@@ -154,6 +190,14 @@ Update review decision/findings.
 ---
 
 ## 5. Analytics & Usage Accounting
+
+Only figures the CLIs actually report are stored; Meridian estimates nothing.
+Each usage record has a `cost_basis`:
+`estimated` (Claude Pro: Claude Code's API-list-price figure; real billing is the
+subscription), `unreliable` (Gemini-backed: Claude Code prices Gemini at
+Anthropic rates, so the figure is discarded and stored as 0), `unavailable`
+(agy reports no cost). Cost totals include `estimated` records only, and the
+response adds `cost_is_partial` and per-agent `cost_bases`.
 
 ### `GET /api/v1/analytics/summary`
 Response `200`:
