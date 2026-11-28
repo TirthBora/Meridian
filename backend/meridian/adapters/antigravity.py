@@ -1,73 +1,86 @@
-"""Antigravity CLI adapter with mock execution fallback."""
+"""Agent ``antigravity``: the user's Antigravity Pro environment (``agy``).
 
-import asyncio
-import time
+Uses ``agy -p <prompt> --output-format stream-json`` (flags verified from
+``agy --help`` and live probes, docs/CLI_VERIFICATION.md). agy keeps its own
+authentication; Meridian adds nothing to its environment.
+
+Stream events use an ``event`` key: ``init``, ``step_update``
+(state/step_type/text_delta, usage on completion) and ``result``
+(status, response, usage). agy reports tokens but neither model nor cost, so
+the model is always recorded as unverified and cost as unavailable.
+"""
+
+from __future__ import annotations
+
 from typing import Any
 
-from meridian.adapters.base import (
-    AgentEvent,
-    AgentProbeResult,
-    AgentRunResult,
-    BaseAdapter,
-    EventCallback,
-)
-from meridian.schemas.agents import AgentHealth, AgentId
+from meridian.adapters.base import AgentEvent, BaseAgentAdapter, ParseState, as_int, load_json
+from meridian.adapters.executables import resolve_plain
+from meridian.schemas.enums import AgentId, CostBasis
 
 
-class AntigravityAdapter(BaseAdapter):
-    """Adapter for Antigravity (`agy`) with optional mock execution support."""
-
+class AntigravityAdapter(BaseAgentAdapter):
     agent_id = AgentId.ANTIGRAVITY
-    cli_command = "agy"
-    default_capabilities = ["frontend", "ui", "dashboard", "nextjs", "css", "chart"]
+    display_name = "Antigravity"
+    provider = "antigravity"
 
-    def __init__(self, *args: Any, allow_mock: bool = False, **kwargs: Any) -> None:
-        super().__init__(*args, **kwargs)
-        self.allow_mock = allow_mock
+    def executable(self) -> list[str]:
+        return [str(resolve_plain(self.settings.agy_executable))]
 
-    def build_command(self, prompt: str) -> list[str]:
-        """Build non-interactive Antigravity CLI command."""
-        return [self.cli_command, "run", "--prompt", prompt, "--format", "json"]
+    def build_args(self, prompt: str) -> list[str]:
+        args = ["-p", "--output-format", "stream-json"]
+        if self.settings.agy_model:
+            args += ["--model", self.settings.agy_model]
+        if self.settings.agy_effort:
+            args += ["--effort", self.settings.agy_effort]
+        return [*args, prompt]
 
-    async def probe(self, timeout_seconds: float = 10.0) -> AgentProbeResult:
-        result = await super().probe(timeout_seconds=timeout_seconds)
-        if not result.available and self.allow_mock:
-            return AgentProbeResult(
-                agent_id=self.agent_id,
-                available=True,
-                health=AgentHealth.READY,
-                cli_version="agy-mock-0.1.0",
-                capabilities=list(self.default_capabilities),
-                detail="Mock mode enabled",
-            )
-        return result
+    def extra_env(self) -> dict[str, str]:
+        return {}
 
-    async def run(
-        self,
-        prompt: str,
-        on_event: EventCallback | None = None,
-        timeout_seconds: float = 300.0,
-    ) -> AgentRunResult:
-        exe = self.resolve_executable()
-        if exe or not self.allow_mock:
-            return await super().run(
-                prompt=prompt, on_event=on_event, timeout_seconds=timeout_seconds
-            )
+    def auth_profile(self) -> str | None:
+        return "antigravity own login"
 
-        start_ns = time.monotonic_ns()
-        output = self.redactor.redact(f"[antigravity-mock] Processed prompt: {prompt[:200]}")
-        if on_event:
-            maybe = on_event(AgentEvent(event_type="text", message=output, level="info"))
-            if asyncio.iscoroutine(maybe):
-                await maybe
-        duration_ms = int((time.monotonic_ns() - start_ns) / 1_000_000)
-        return AgentRunResult(
-            agent_id=self.agent_id,
-            exit_code=0,
-            output_text=output,
-            duration_ms=duration_ms,
-            input_tokens=0,
-            output_tokens=0,
-            estimated_cost_usd=0.0,
-            model="antigravity-mock",
-        )
+    def parse_line(self, line: str, state: ParseState) -> list[AgentEvent]:
+        payload = load_json(line)
+        if payload is None:
+            return [AgentEvent(kind="status", text=line)] if line.strip() else []
+        event = payload.get("event")
+        if event == "init":
+            init = payload.get("init") or {}
+            state.session_id = payload.get("conversation_id") or init.get("conversation_id")
+            return [AgentEvent(kind="status", text="session started")]
+        if event == "step_update":
+            return self._step(payload.get("step_update") or {}, state)
+        if event == "result":
+            return self._result(payload.get("result") or {}, state)
+        return []
+
+    def _step(self, step: dict[str, Any], state: ParseState) -> list[AgentEvent]:
+        state.session_id = step.get("conversation_id") or state.session_id
+        delta = step.get("text_delta")
+        if step.get("step_type") == "agent_response" and isinstance(delta, str) and delta:
+            state.text_parts.append(delta)
+            return [AgentEvent(kind="text", text=delta)]
+        if step.get("state") == "ACTIVE" and step.get("step_type") not in (None, "user_input", "agent_response"):
+            return [AgentEvent(kind="tool", text=f"step: {step.get('step_type')}")]
+        return []
+
+    def _result(self, result: dict[str, Any], state: ParseState) -> list[AgentEvent]:
+        state.result_seen = True
+        state.session_id = result.get("conversation_id") or state.session_id
+        if isinstance(result.get("response"), str):
+            state.final_text = result["response"]
+        status = result.get("status")
+        if status != "SUCCESS":
+            state.result_error = f"agy reported status {status!r}"
+        usage = result.get("usage") or {}
+        report = state.usage
+        report.reported = bool(usage)
+        report.input_tokens = as_int(usage.get("input_tokens"))
+        report.output_tokens = as_int(usage.get("output_tokens"))
+        report.thinking_tokens = as_int(usage.get("thinking_tokens"))
+        report.cache_read_tokens = as_int(usage.get("cache_read_tokens"))
+        report.cost_basis = CostBasis.UNAVAILABLE
+        report.cost_usd = 0.0
+        return [AgentEvent(kind="result", text="run " + ("completed" if status == "SUCCESS" else "failed"))]
