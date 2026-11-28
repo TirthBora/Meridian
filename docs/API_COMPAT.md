@@ -21,7 +21,7 @@ on every endpoint and stream frame.
 | `ExecutionLogEntry` | `timestamp` | `created_at` | both, same value |
 | `ExecutionLogEntry` | `agent_id` | — | derived from the log's step |
 | `ReviewFinding` | `message`, `file`, `line`, severity `info\|warning\|error` | earlier backend: `description`, `file_path`, `line_number`, `critical` | canonical output is the dashboard shape; legacy names still **accepted on input**; `critical` dropped |
-| `ReviewRecord` | `step_id: string` (non-null) | nullable | automated reviews always set it (the authored step); manual reviews may omit it → **dashboard should treat as nullable** |
+| `ReviewRecord` | `step_id: string` (non-null) | nullable | **API-01: the contract is `step_id: string \| null`.** Automated reviews set it to the authored step; manual execution-level reviews return `null`. The field is always present. OpenAPI marks it nullable and not required; `test_review_step_id_is_nullable_everywhere` checks create, list, detail and the schema. **Required dashboard change (Antigravity):** `ReviewRecord.step_id` and `CreateReviewRequest.step_id` become `string \| null`, and the reviews UI must render a review without a step as execution-level. |
 | `CreateTaskResponse` | `execution: ExecutionDetail` | contract showed a summary | full `ExecutionDetail` returned |
 | `HealthResponse` | `meridian_home` | example showed an absolute path | returned as a display path (`~/.meridian`) |
 | `AgentSummary` | `worktree_path` | example showed an absolute path | returned as a display path (`~/meridian-worktrees/...`) |

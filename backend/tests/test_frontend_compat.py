@@ -74,3 +74,21 @@ async def test_every_dashboard_type_is_satisfied(client):
     entry = (await client.post("/api/v1/context", json={"execution_id": None, "author_agent": "claude",
                                                         "topic": "api", "content": "ready"})).json()
     assert not missing(entry, "SharedContextEntry")
+
+
+async def test_review_step_id_is_nullable_everywhere(client):
+    """API-01: dashboard type must be ``step_id: string | null``."""
+    created = (await client.post("/api/v1/tasks", json={"title": "t", "prompt": "p", "auto_start": False})).json()
+    execution_id = created["execution"]["id"]
+    manual = (await client.post("/api/v1/reviews", json={
+        "execution_id": execution_id, "author_agent": "claude", "reviewer_agent": "gemini",
+        "decision": "approved", "summary": "execution-level review"})).json()
+    assert "step_id" in manual and manual["step_id"] is None
+    listed = (await client.get(f"/api/v1/reviews?execution_id={execution_id}")).json()["reviews"][0]
+    assert listed["step_id"] is None
+    detail = (await client.get(f"/api/v1/executions/{execution_id}")).json()
+    assert detail["reviews"][0]["step_id"] is None
+
+    schema = (await client.get("/openapi.json")).json()["components"]["schemas"]["ReviewRecord"]
+    step_id = schema["properties"]["step_id"]
+    assert {"type": "null"} in step_id.get("anyOf", []) and "step_id" not in schema.get("required", [])

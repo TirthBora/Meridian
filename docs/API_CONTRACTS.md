@@ -164,7 +164,8 @@ Returns `{ "reviews": ReviewRecord[], "total": number }`.
 
 ### `POST /api/v1/reviews`
 Create or submit a cross-review. **Invariant:** `reviewer_agent` MUST NOT equal `author_agent` (`422` if violated).
-If `step_id` is given it must belong to `execution_id` and have been executed by
+`step_id` is optional and nullable everywhere (`string | null`): `null` means an
+execution-level review. If `step_id` is given it must belong to `execution_id` and have been executed by
 `author_agent` (`422` otherwise). Findings use `{severity: info|warning|error,
 message, file?, line?, category?, suggestion?}`; `description`/`file_path`/`line_number`
 are accepted as input aliases. Automated cross_review executions create their
