@@ -1,91 +1,98 @@
-"""Configuration management for Meridian.
+"""Meridian runtime configuration.
 
-Provides isolated path resolution under ~/.meridian/ and environment overrides.
-Never touches or reads external project settings (e.g. Catalyst or Claude Code config).
+All Meridian state lives under ``MERIDIAN_HOME`` (default ``~/.meridian``).
+Meridian never writes to any agent's configuration directory, to Catalyst, or
+to global environment variables. Settings come only from ``MERIDIAN_*``
+process environment variables; no ``.env`` file is auto-loaded, so a stray
+``.env`` in the working directory can't silently change behaviour.
 """
 
 from __future__ import annotations
 
-import os
+from functools import lru_cache
 from pathlib import Path
-from typing import List
+
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
 
 
+def _home() -> Path:
+    return Path.home()
+
+
 class MeridianSettings(BaseSettings):
-    """Runtime configuration for Meridian orchestration backend."""
+    model_config = SettingsConfigDict(env_prefix="MERIDIAN_", case_sensitive=False, extra="ignore")
 
-    model_config = SettingsConfigDict(
-        env_prefix="MERIDIAN_",
-        case_sensitive=False,
-        extra="ignore",
-    )
-
-    # Core service settings
-    app_name: str = "Meridian Unified Intelligence Infrastructure"
+    service_name: str = "meridian-backend"
     version: str = "0.1.0"
     host: str = "127.0.0.1"
     port: int = 8000
-    debug: bool = False
 
-    # Isolation & filesystem boundaries
-    home_dir: Path = Field(
-        default_factory=lambda: Path(os.environ.get("MERIDIAN_HOME", Path.home() / ".meridian"))
+    home: Path = Field(default_factory=lambda: _home() / ".meridian")
+    db_path: Path | None = None
+    cors_origins: list[str] = Field(
+        default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
 
-    # CORS origins
-    cors_origins: List[str] = [
-        "http://localhost:3000",
-        "http://127.0.0.1:3000",
-    ]
+    # ---- execution limits -------------------------------------------------
+    default_step_timeout_sec: float = 900.0
+    max_concurrent_executions: int = 3
+    cancel_grace_sec: float = 3.0
+    max_output_bytes: int = 2_000_000  # per step, after which output is truncated
+    max_line_chars: int = 64_000  # longer lines are truncated before parsing
+    max_prompt_chars: int = 24_000  # argv limit safety margin on Windows (32k)
 
-    # Database configuration
-    db_filename: str = "meridian.db"
-    echo_sql: bool = False
+    # ---- workspaces --------------------------------------------------------
+    worktree_root: Path = Field(default_factory=lambda: _home() / "meridian-worktrees")
+    validate_workspaces: bool = True  # require cwd is a git worktree on the expected branch
 
-    # Scheduler and execution limits
-    max_concurrent_agents: int = 4
-    default_step_timeout_sec: int = 300
-    keep_process_alive_sec: int = 60
+    # ---- Agent "claude" -> Claude Pro (cpro) --------------------------------
+    # cpro's wrapper sets CLAUDE_CONFIG_DIR and clears all routing variables, then
+    # runs Claude Code. Meridian reproduces that environment and calls the
+    # Claude Code binary directly (never through cmd.exe, which would re-parse
+    # the prompt). See docs/CLI_VERIFICATION.md.
+    claude_code_executable: Path | None = None  # auto-resolved when unset
+    cpro_config_dir: Path = Field(default_factory=lambda: _home() / ".claude-pro")
+    cpro_model: str | None = None  # None -> the profile's own default
+    cpro_effort: str | None = None
 
-    # Agent CLI commands (invoked with existing host authentication)
-    claude_cmd: str = "claude"
-    gemini_cmd: str = "gemini"
-    antigravity_cmd: str = "antigravity"
+    # ---- Agent "gemini" -> Gemini-backed Claude Code (claude via LiteLLM) ---
+    # Routing (ANTHROPIC_BASE_URL / ANTHROPIC_API_KEY) is read at launch from the
+    # user's persistent (User-scope) environment, never from this process, so a
+    # Meridian started inside a cpro session can't leak Claude Pro identity.
+    gemini_model: str | None = "gemini-3.8-flash"
+    gemini_effort: str | None = "high"
+
+    # ---- Agent "antigravity" -> agy -----------------------------------------
+    agy_executable: str = "agy"
+    agy_model: str | None = None
+    agy_effort: str | None = None
+
+    @property
+    def resolved_db_path(self) -> Path:
+        return self.db_path if self.db_path is not None else self.home / "meridian.db"
+
+    @property
+    def database_url(self) -> str:
+        return f"sqlite+aiosqlite:///{self.resolved_db_path.resolve().as_posix()}"
 
     def ensure_directories(self) -> None:
-        """Create required runtime directories under meridian home."""
-        self.home_dir.mkdir(parents=True, exist_ok=True)
-        (self.home_dir / "db").mkdir(parents=True, exist_ok=True)
-        (self.home_dir / "logs").mkdir(parents=True, exist_ok=True)
-        (self.home_dir / "workspaces").mkdir(parents=True, exist_ok=True)
-        (self.home_dir / "reviews").mkdir(parents=True, exist_ok=True)
-
-    @property
-    def db_path(self) -> Path:
-        """Path to SQLite database file."""
-        return self.home_dir / self.db_filename
-
-    @property
-    def db_url(self) -> str:
-        """Async SQLAlchemy SQLite connection URL."""
-        return f"sqlite+aiosqlite:///{self.db_path.as_posix()}"
-
-    @property
-    def sync_db_url(self) -> str:
-        """Sync SQLAlchemy SQLite connection URL (for migrations/inspection)."""
-        return f"sqlite:///{self.db_path.as_posix()}"
+        self.home.mkdir(parents=True, exist_ok=True)
+        (self.home / "logs").mkdir(exist_ok=True)
+        self.resolved_db_path.parent.mkdir(parents=True, exist_ok=True)
 
 
-# Global cached settings instance
-_settings: MeridianSettings | None = None
-
-
+@lru_cache(maxsize=1)
 def get_settings() -> MeridianSettings:
-    """Get or initialize Meridian settings with runtime directories verified."""
-    global _settings
-    if _settings is None:
-        _settings = MeridianSettings()
-        _settings.ensure_directories()
-    return _settings
+    settings = MeridianSettings()
+    settings.ensure_directories()
+    return settings
+
+
+def display_path(path: Path | str) -> str:
+    """Render a path for API output without exposing the local home directory."""
+    p = Path(path)
+    try:
+        return "~/" + p.resolve().relative_to(_home().resolve()).as_posix()
+    except ValueError:
+        return p.name or str(p)
