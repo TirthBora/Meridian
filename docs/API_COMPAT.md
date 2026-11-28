@@ -38,5 +38,6 @@ on every endpoint and stream frame.
 - `POST /api/v1/agents/{id}/probe?deep=true` runs a harmless prompt and spends tokens.
 - `POST /executions/{id}/retry` returns a **new** execution (different `id`).
 - Lifecycle calls return `409` for invalid transitions (e.g. pausing a completed run).
+- ORC-01: `ExecutionSummary/Detail` add `active_step_ids: string[]` and `lifecycle_note: string | null`. When paused with steps still running, the note says they continue and that cancel stops them. **Dashboard:** show the note next to the Pause control and offer Cancel; don't present Pause as "stop now".
 - Stream log frames carry `seq`; on reconnect pass `after_seq` (WS query) or
   `Last-Event-ID` (SSE) to avoid duplicates.

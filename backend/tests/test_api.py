@@ -207,3 +207,32 @@ async def test_sse_stream_replays_backlog_and_ends_on_terminal(client):
     resumed_seqs = [json.loads(l[6:])["payload"].get("seq") for l in resumed.text.splitlines()
                     if l.startswith("data: ") and '"type": "log"' in l]
     assert resumed_seqs == [log_seqs[-1]]
+
+
+async def test_pause_reports_that_running_steps_continue(client):
+    """ORC-01: pause stops dispatch, does not suspend the running CLI, and says so."""
+    import asyncio
+
+    created = await _task(client, mode="pipeline", prompt="[[SLEEP]]", target_agents=["claude", "gemini"])
+    execution_id = created["execution"]["id"]
+    for _ in range(100):
+        detail = (await client.get(f"/api/v1/executions/{execution_id}")).json()
+        if detail["active_step_ids"]:
+            break
+        await asyncio.sleep(0.1)
+    running_step = detail["active_step_ids"][0]
+    assert detail["lifecycle_note"] is None  # only explained while paused
+
+    paused = (await client.post(f"/api/v1/executions/{execution_id}/pause")).json()
+    assert paused["status"] == "paused" and paused["active_step_ids"] == [running_step]
+    note = paused["lifecycle_note"]
+    assert "will continue" in note and "does not suspend" in note and "cancel" in note
+    await asyncio.sleep(0.5)
+    still = (await client.get(f"/api/v1/executions/{execution_id}")).json()
+    assert [s["status"] for s in still["steps"]] == ["running", "pending"]  # second step not dispatched
+
+    resumed = (await client.post(f"/api/v1/executions/{execution_id}/resume")).json()
+    assert resumed["lifecycle_note"] is None
+    await client.post(f"/api/v1/executions/{execution_id}/cancel")
+    final = await wait_terminal(client, execution_id)
+    assert final["active_step_ids"] == [] and final["status"] == "cancelled"

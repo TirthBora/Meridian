@@ -24,8 +24,12 @@ Updated by Claude Pro (`cpro`) on `recovery/claude-backend`.
 - **Resolution:** Token scopes verified and confirmed active with repository-level write permissions.
 
 ### KI-003: Pause does not suspend a running step
-- **Description:** `pause` stops new steps from starting; a CLI step already
-  running continues to completion. Use `cancel` to stop it.
+- **Description (ORC-01):** `pause` stops dispatch of further steps; a CLI step
+  already running continues to completion. This is deliberate: suspending an
+  agent process mid-step (e.g. freezing threads) is unsafe. It can hold file
+  locks, half-written worktree changes and open network streams. Use `cancel` to
+  stop immediately. The API exposes this via `active_step_ids` and
+  `lifecycle_note` on executions.
 
 ### KI-004: Prompt length limit
 - **Description:** Prompts are passed as argv; Windows limits command lines to

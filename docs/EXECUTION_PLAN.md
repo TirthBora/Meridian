@@ -28,8 +28,9 @@ pending ──start──▶ running ──pause──▶ paused ──resume─
           cancelled ◀───────────────  ──retry──▶ (new execution)
 ```
 
-- Pause blocks new steps; a running step continues. Cancel kills running agent
-  process trees. Invalid transitions return 409.
+- Pause stops dispatch of further steps; a running step continues (it is not
+  suspended) and the API reports it in `active_step_ids` / `lifecycle_note`.
+  Cancel kills running agent process trees immediately. Invalid transitions return 409.
 - A failed step marks its dependants `skipped`; independent steps still run.
 - Executions left running/paused by a crash are marked `failed` on startup.
 - A completed `cross_review` means the review ran, not that it approved — the

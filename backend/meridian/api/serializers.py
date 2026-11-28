@@ -143,15 +143,28 @@ async def execution_summaries(s: AsyncSession, runs: list[ExecutionRunModel]) ->
     steps_by_run: dict[str, list[ExecutionStepModel]] = defaultdict(list)
     for st in steps:
         steps_by_run[st.execution_id].append(st)
-    return [
-        ExecutionSummary(
+    summaries = []
+    for r in runs:
+        active = [st.id for st in steps_by_run[r.id] if st.status == "running"]
+        summaries.append(ExecutionSummary(
             id=r.id, task_id=r.task_id, task_title=titles.get(r.task_id), mode=r.mode, status=r.status,
             error_message=r.error_message, started_at=r.started_at, completed_at=r.completed_at,
             created_at=r.created_at,
             steps=[step_summary(st, usage_by_step[st.id]) for st in steps_by_run[r.id]],
-        )
-        for r in runs
-    ]
+            active_step_ids=active, lifecycle_note=lifecycle_note(r.status, len(active)),
+        ))
+    return summaries
+
+
+def lifecycle_note(status: str, running_steps: int) -> str | None:
+    """Plain-language explanation of pause (ORC-01). Pause never suspends a process."""
+    if status != "paused":
+        return None
+    if running_steps:
+        return (f"Paused: no further steps will start. {running_steps} step(s) already running will "
+                "continue until they finish - pause does not suspend a running agent process. "
+                "Use cancel to stop it immediately.")
+    return "Paused: no further steps will start until resumed. Use cancel to stop the execution."
 
 
 async def execution_detail(s: AsyncSession, run: ExecutionRunModel) -> ExecutionDetail:

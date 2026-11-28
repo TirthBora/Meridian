@@ -57,6 +57,10 @@ class ExecutionSummary(BaseModel):
     completed_at: datetime | None = None
     created_at: datetime
     steps: list[ExecutionStepSummary] = Field(default_factory=list)
+    # ORC-01: pause stops dispatch of further steps; it does not suspend a CLI
+    # process that is already running. These fields make that visible.
+    active_step_ids: list[str] = Field(default_factory=list)
+    lifecycle_note: str | None = None
 
 
 class ExecutionUsageSummary(BaseModel):

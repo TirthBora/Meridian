@@ -127,7 +127,7 @@ Returns `ExecutionDetail` including `steps[]`, `reviews[]`, and `usage_summary`.
 
 ### Execution Lifecycle Controls
 - `POST /api/v1/executions/{execution_id}/start` -> `200 ExecutionDetail` (only `pending`)
-- `POST /api/v1/executions/{execution_id}/pause` -> `200 ExecutionDetail` (only `running`; stops *new* steps from starting — a step already running is not suspended)
+- `POST /api/v1/executions/{execution_id}/pause` -> `200 ExecutionDetail` (only `running`; stops dispatch of further steps — a step already running is **not** suspended and runs to completion; use `cancel` for immediate termination. While paused, `active_step_ids` lists still-running steps and `lifecycle_note` states this in plain language)
 - `POST /api/v1/executions/{execution_id}/resume` -> `200 ExecutionDetail` (only `paused`)
 - `POST /api/v1/executions/{execution_id}/cancel` -> `200 ExecutionDetail` (kills running agent process trees; remaining steps `cancelled`)
 - `POST /api/v1/executions/{execution_id}/retry` -> `200 ExecutionDetail` of a **new** execution of the same task (only `failed`/`cancelled`)
