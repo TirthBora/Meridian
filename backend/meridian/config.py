@@ -30,9 +30,14 @@ class MeridianSettings(BaseSettings):
 
     home: Path = Field(default_factory=lambda: _home() / ".meridian")
     db_path: Path | None = None
+    # Explicit dashboard origins. Used for CORS, the HTTP Origin guard and the
+    # WebSocket Origin check. Wildcards are rejected at startup.
     cors_origins: list[str] = Field(
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
+    # Host headers accepted (blocks DNS rebinding). Ports are not part of the match.
+    allowed_hosts: list[str] = Field(default_factory=lambda: ["127.0.0.1", "localhost", "[::1]"])
+    ws_ticket_ttl_sec: float = 60.0
 
     # ---- execution limits -------------------------------------------------
     default_step_timeout_sec: float = 900.0

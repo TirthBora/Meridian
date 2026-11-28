@@ -7,6 +7,8 @@ from dataclasses import dataclass
 from fastapi import Request, WebSocket
 
 from meridian.adapters.registry import AdapterRegistry
+from meridian.api.auth import ApiTokenAuth
+from meridian.api.tickets import TicketStore
 from meridian.config import MeridianSettings
 from meridian.db.session import Database
 from meridian.orchestration.event_bus import EventBus
@@ -20,6 +22,9 @@ class AppState:
     registry: AdapterRegistry
     bus: EventBus
     scheduler: ExecutionScheduler
+    auth: ApiTokenAuth
+    tickets: TicketStore
+    origin_allowlist: frozenset[str]
 
 
 def get_state(request: Request) -> AppState:

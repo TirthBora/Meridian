@@ -55,6 +55,7 @@ def settings(tmp_path: Path) -> MeridianSettings:
         default_step_timeout_sec=30,
         cancel_grace_sec=1.0,
         cpro_config_dir=tmp_path / "fake-claude-pro-profile",
+        allowed_hosts=["127.0.0.1", "localhost", "test", "testserver"],
     )
     s.ensure_directories()
     for defn in AGENT_DEFINITIONS:
@@ -85,8 +86,24 @@ async def app(settings, registry):
         yield application
 
 
+def api_token(settings: MeridianSettings) -> str:
+    from meridian.security.token_store import read_token, token_path
+
+    return read_token(token_path(settings.home))
+
+
 @pytest.fixture
-async def client(app) -> AsyncIterator[httpx.AsyncClient]:
+async def client(app, settings) -> AsyncIterator[httpx.AsyncClient]:
+    """Authenticated client (as the dashboard's server side would be)."""
+    headers = {"Authorization": f"Bearer {api_token(settings)}"}
+    async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test",
+                                 headers=headers) as c:
+        yield c
+
+
+@pytest.fixture
+async def anon(app) -> AsyncIterator[httpx.AsyncClient]:
+    """Client without credentials."""
     async with httpx.AsyncClient(transport=httpx.ASGITransport(app=app), base_url="http://test") as c:
         yield c
 
