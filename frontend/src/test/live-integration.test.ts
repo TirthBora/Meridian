@@ -1,3 +1,15 @@
+// @vitest-environment node
+/**
+ * LIVE suite: talks to a running Meridian backend using the token in
+ * MERIDIAN_HOME. It creates tasks and calls /retry, which STARTS a new
+ * execution — against a backend with the real adapters that launches paid
+ * agent runs (cpro / Gemini-backed claude / agy) in their worktrees.
+ *
+ * It is skipped unless BOTH are set explicitly:
+ *   MERIDIAN_LIVE_TESTS=1  MERIDIAN_BACKEND_URL=http://127.0.0.1:<port>
+ * Run it only against the fake-adapter harness
+ * (backend/tests/fakes/serve_fake_backend.py) unless paid runs are authorized.
+ */
 import { describe, expect, it } from "vitest";
 import { getServerApiToken, getBackendBaseUrl } from "@/server/token";
 import { handleProxyRequest } from "@/server/proxy";
@@ -6,7 +18,9 @@ import WebSocket from "ws";
 import fs from "node:fs";
 import path from "node:path";
 
-describe("Live Backend Integration (http://127.0.0.1:8000)", () => {
+const LIVE = process.env.MERIDIAN_LIVE_TESTS === "1" && Boolean(process.env.MERIDIAN_BACKEND_URL);
+
+describe.skipIf(!LIVE)("Live Backend Integration (explicit opt-in only)", () => {
   const backendUrl = getBackendBaseUrl();
   const token = getServerApiToken();
 
@@ -359,6 +373,7 @@ describe("Live Backend Integration (http://127.0.0.1:8000)", () => {
   it("verifies handleProxyRequest routes requests through BFF without leaking token to client", async () => {
     const req = new NextRequest("http://localhost:3000/api/proxy/api/v1/agents", {
       method: "GET",
+      headers: { host: "localhost:3000", "sec-fetch-site": "same-origin" },
     });
 
     const res = await handleProxyRequest(req, ["api", "v1", "agents"]);
