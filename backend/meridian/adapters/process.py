@@ -16,7 +16,9 @@ Guarantees:
      terminated. Alone, this reliably covers cancel and timeout of a live tree.
   2. Job Object (KILL_ON_JOB_CLOSE), terminated on kill and closed after the
      run. This is the only guard for an orphan whose intermediate parent
-     exited between two tree samples.
+     exited between two tree samples. The child is created suspended and is
+     resumed only after it has been assigned to the job, so it cannot spawn a
+     grandchild before it is contained (previously a small assignment race).
   Known limit: processes started by Microsoft Store-packaged executables are
   placed in a package job and can escape (2), so such fast orphans may survive.
   On POSIX the child leads its own session; the process group is killed.
@@ -239,6 +241,67 @@ def _win_terminate(pids: list[int]) -> None:
             k32.CloseHandle(h)
 
 
+CREATE_SUSPENDED = 0x00000004
+
+
+def _assign_job(pid: int) -> "_WindowsJob | None":
+    """Create a kill-on-close job and put the (still suspended) child in it."""
+    try:
+        job = _WindowsJob()
+    except OSError:
+        return None
+    if job.assign(pid):
+        return job
+    job.close()
+    return None
+
+
+def _win_resume_process(pid: int) -> bool:
+    """Resume every thread of a process created with CREATE_SUSPENDED.
+
+    Returns True if at least one thread was resumed. (Python's subprocess does
+    not expose the primary thread handle, so threads are found via a Toolhelp
+    thread snapshot filtered by owner PID.)
+    """
+    import ctypes
+    from ctypes import wintypes
+
+    k32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    k32.CreateToolhelp32Snapshot.restype = wintypes.HANDLE
+    k32.OpenThread.restype = wintypes.HANDLE
+    k32.OpenThread.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    k32.ResumeThread.argtypes = [wintypes.HANDLE]
+    k32.ResumeThread.restype = wintypes.DWORD
+    k32.CloseHandle.argtypes = [wintypes.HANDLE]
+
+    class THREADENTRY32(ctypes.Structure):
+        _fields_ = [("dwSize", wintypes.DWORD), ("cntUsage", wintypes.DWORD),
+                    ("th32ThreadID", wintypes.DWORD), ("th32OwnerProcessID", wintypes.DWORD),
+                    ("tpBasePri", ctypes.c_long), ("tpDeltaPri", ctypes.c_long), ("dwFlags", wintypes.DWORD)]
+
+    k32.Thread32First.argtypes = [wintypes.HANDLE, ctypes.POINTER(THREADENTRY32)]
+    k32.Thread32Next.argtypes = [wintypes.HANDLE, ctypes.POINTER(THREADENTRY32)]
+    snap = k32.CreateToolhelp32Snapshot(0x4, 0)  # TH32CS_SNAPTHREAD
+    if not snap or snap == wintypes.HANDLE(-1).value:
+        return False
+    resumed = 0
+    try:
+        entry = THREADENTRY32()
+        entry.dwSize = ctypes.sizeof(entry)
+        ok = k32.Thread32First(snap, ctypes.byref(entry))
+        while ok:
+            if entry.th32OwnerProcessID == pid:
+                handle = k32.OpenThread(0x0002, False, entry.th32ThreadID)  # THREAD_SUSPEND_RESUME
+                if handle:
+                    if k32.ResumeThread(handle) != 0xFFFFFFFF:
+                        resumed += 1
+                    k32.CloseHandle(handle)
+            ok = k32.Thread32Next(snap, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snap)
+    return resumed > 0
+
+
 @dataclass
 class _Active:
     process: asyncio.subprocess.Process
@@ -283,8 +346,10 @@ class ProcessRunner:
                 raise FileNotFoundError(f"working directory does not exist: {spec.cwd.name}")
             kwargs: dict = {}
             if IS_WINDOWS:
+                # CREATE_SUSPENDED: the child runs no code until it is in our Job
+                # Object (closes the assignment race, see _resume_after_job).
                 kwargs["creationflags"] = (
-                    subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW
+                    subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.CREATE_NO_WINDOW | CREATE_SUSPENDED
                 )
             else:
                 kwargs["start_new_session"] = True
@@ -302,13 +367,16 @@ class ProcessRunner:
 
         job: _WindowsJob | None = None
         if IS_WINDOWS:
-            try:
-                job = _WindowsJob()
-                if not job.assign(process.pid):
+            job = _assign_job(process.pid)
+            if not await asyncio.to_thread(_win_resume_process, process.pid):
+                # A suspended child that cannot be resumed must not linger.
+                await asyncio.to_thread(_win_terminate, [process.pid])
+                if job is not None:
                     job.close()
-                    job = None
-            except OSError:
-                job = None
+                transport = getattr(process, "_transport", None)
+                if transport is not None:
+                    transport.close()
+                return RunOutcome(None, elapsed(), spawn_error="failed to resume suspended agent process")
         active = _Active(process=process, job=job)
         self._active[key] = active
 

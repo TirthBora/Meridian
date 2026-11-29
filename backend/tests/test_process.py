@@ -163,3 +163,44 @@ async def test_duplicate_key_is_rejected(tree_script):
     assert "already running" in (await second).spawn_error
     await runner.cancel("same")
     await task
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows job objects")
+async def test_child_is_contained_before_it_runs(tree_script, monkeypatch):
+    """The child is created suspended, assigned to the job, then resumed."""
+    import meridian.adapters.process as proc
+
+    order: list[str] = []
+    real_assign, real_resume = proc._assign_job, proc._win_resume_process
+
+    def assign(pid):
+        order.append("assign")
+        return real_assign(pid)
+
+    def resume(pid):
+        order.append("resume")
+        return real_resume(pid)
+
+    monkeypatch.setattr(proc, "_assign_job", assign)
+    monkeypatch.setattr(proc, "_win_resume_process", resume)
+    runner = ProcessRunner(grace_sec=1.0)
+    task, lines = await _run(runner, _spec(tree_script), "k")
+    child = await _child_pid(lines)  # it only runs (and prints) after resume
+    assert order == ["assign", "resume"]
+    assert runner._active["k"].job is not None
+    await runner.cancel("k")
+    await task
+    await asyncio.sleep(0.2)
+    assert not alive(child)
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows job objects")
+async def test_unresumable_child_is_terminated_not_left_suspended(tree_script, monkeypatch):
+    import meridian.adapters.process as proc
+
+    monkeypatch.setattr(proc, "_win_resume_process", lambda pid: False)
+    runner = ProcessRunner(grace_sec=1.0)
+    task, _ = await _run(runner, _spec(tree_script), "k", timeout=20)
+    outcome = await task
+    assert outcome.spawn_error == "failed to resume suspended agent process"
+    assert runner.active_keys() == []
