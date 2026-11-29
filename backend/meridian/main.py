@@ -41,7 +41,8 @@ def create_app(settings: MeridianSettings | None = None, registry: AdapterRegist
         settings.ensure_directories()
         auth = ApiTokenAuth(settings.home)
         auth.initialize()  # creates the owner-only token file on first start; never logged
-        await migrate.upgrade_async(settings.database_url)
+        # Safe policy for existing databases: back up before upgrading; refuse legacy/unknown ones.
+        await migrate.prepare_database_async(settings.database_url, settings.home / "backups" / "db")
         db = Database(settings.database_url)
         async with db.session() as s:
             await seed_agents(s, settings)
