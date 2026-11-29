@@ -124,11 +124,27 @@ meridian/
 
 ## 6. Installation & Setup
 
-> Setup instructions will be added here only once they have been verified
-> against working code. Nothing is runnable yet.
+Verified on Windows 11 with Python 3.13 and Node.js 22 (integration branch).
+Prerequisites: Git, Python 3.11+, Node.js 20+, pnpm, and the agent CLIs
+(`cpro`, `claude` with its LiteLLM routing, `agy`), each already authenticated.
 
-Planned prerequisites: Git, Python 3.11+, Node.js 20+, and the agent CLIs you
-want Meridian to drive, each already authenticated by you.
+```bash
+# backend (creates ~/.meridian, migrates the DB, creates the owner-only API token)
+cd backend
+python -m venv .venv && .venv/Scripts/python -m pip install -e ".[dev]"
+.venv/Scripts/python -m uvicorn meridian.main:app --host 127.0.0.1 --port 8000
+
+# dashboard (reads the token server-side; binds to 127.0.0.1:3000)
+cd frontend
+pnpm install --frozen-lockfile
+pnpm build && pnpm start
+```
+
+Tests: `cd backend && .venv/Scripts/python -m pytest` and
+`cd frontend && pnpm typecheck && pnpm test`. Starting tasks from the dashboard
+runs the real agents (and spends tokens); for a no-cost end-to-end run use
+`backend/tests/fakes/serve_fake_backend.py` with `frontend/scripts/e2e-local-check.mjs`.
+Security model: `docs/SECURITY.md`.
 
 ## 7. Roadmap
 

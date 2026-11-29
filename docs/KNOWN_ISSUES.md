@@ -7,6 +7,24 @@ Updated by Claude Pro (`cpro`) on `recovery/claude-backend`.
 
 ## 1. Active Constraints & Mitigations
 
+### KI-015: WebSocket tickets are in-memory (single worker only)
+- Tickets live in the backend process's memory. Run the backend as **one**
+  process/worker (the default `uvicorn meridian.main:app`); with several
+  workers a ticket issued by one would be rejected by another, and restarts
+  invalidate outstanding tickets (clients simply request a new one).
+
+### KI-016: Paid live test suite
+- `frontend/src/test/live-integration.test.ts` calls `/retry`, which starts an
+  execution. It is excluded from `pnpm test` and runs only with
+  `MERIDIAN_LIVE_TESTS=1` and an explicit `MERIDIAN_BACKEND_URL`. Point it at
+  `backend/tests/fakes/serve_fake_backend.py` unless paid runs are authorised.
+
+### KI-017: Existing databases may refuse to start
+- By policy (`meridian/db/migrate.py`), a database with tables but no Alembic
+  version, or at an unknown revision, makes startup fail instead of being
+  modified. Move the file aside to start fresh; older managed databases are
+  backed up to `<MERIDIAN_HOME>/backups/db/` before upgrading.
+
 ### KI-001: Windows process-tree cleanup has one gap
 - **Component:** `meridian/adapters/process.py`
 - **Description:** Cancel/timeout kill the full tree via a Toolhelp tree walk
@@ -91,6 +109,13 @@ Updated by Claude Pro (`cpro`) on `recovery/claude-backend`.
   (see `API_COMPAT.md`); the dashboard should treat `ReviewRecord.step_id` as nullable.
 
 ## 2. Resolved
+
+### R-005: Integration fixes (2026-11-29, `integration/meridian-stable`)
+Job Object assignment race closed (suspended start); cross-process worktree
+lock; safe migration policy; cancel/prepare race in the scheduler; BFF token
+exfiltration, CSRF, redirect and bypass issues; SSE named events and endless
+reconnects in the dashboard; `cost_bases` and six nullable fields aligned.
+Details: `docs/INTEGRATION.md`.
 
 ### R-001: Duplicate models, Bases and enums (recovered 2026-11-28)
 Two model layers (async package vs uncommitted sync module, each with its own

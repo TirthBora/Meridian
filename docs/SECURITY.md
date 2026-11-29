@@ -152,6 +152,43 @@ Browser usage: `new WebSocket(url, ["meridian.v1", "meridian.ticket." + ticket])
   401), stop the backend, delete `auth/api_token`, start the backend.
 - Responses never contain absolute local paths (home shown as `~`).
 
+## 5a. Dashboard BFF hardening (integration)
+
+The Next.js server is the only component that holds the token on behalf of the
+browser, so it is hardened like an API gateway (`frontend/src/server/`):
+- **Trusted backend only.** `MERIDIAN_BACKEND_URL` must be a loopback http(s)
+  origin (`127.0.0.1`, `localhost`, `[::1]`) with no credentials, path or
+  query; otherwise the proxy returns 500 and never attaches the token.
+- **No redirects.** Backend fetches use `redirect: "error"`, so the bearer
+  token can't be replayed to a redirect target.
+- **CSRF / cross-origin / rebinding.** `Host` must be a configured dashboard
+  host (`MERIDIAN_DASHBOARD_ORIGINS`, default `http://localhost:3000`,
+  `http://127.0.0.1:3000`); a present `Origin` must be allow-listed;
+  `Sec-Fetch-Site` other than `same-origin`/`none` is rejected; POST/PATCH also
+  need an allowed `Origin` and `X-Meridian-Client: dashboard`. Only allow-listed
+  API paths and GET/POST/PATCH pass; token-like query parameters are stripped.
+- **No bypass.** The browser client always uses `/api/proxy`; there are no
+  `NEXT_PUBLIC_*` backend URL overrides and no way to give the browser a token.
+  Server modules import `server-only`, so a client import fails the build.
+- **Tickets stay home.** The BFF adds `ws_origin` (computed from the validated
+  backend origin) to ticket responses; the browser re-validates it as loopback
+  before sending the ticket, and falls back to SSE via the BFF otherwise.
+- **Loopback binding.** `next dev` / `next start` bind to `127.0.0.1`.
+- The token is read from `MERIDIAN_HOME/auth/api_token` per request (no env-var
+  override). Verified: absent from rendered pages, client bundles and all BFF
+  responses (`frontend/scripts/e2e-local-check.mjs`).
+
+## 5b. Process containment and coordination
+
+- Agent processes are created **suspended**, assigned to a kill-on-close Job
+  Object, then resumed: a child cannot spawn anything before it is contained.
+- A non-blocking OS file lock in each worktree's git admin directory
+  (`.git/worktrees/<name>/meridian-agent.lock`) allows **one agent run per
+  worktree across all processes**; the lock never touches the checkout and is
+  released by the OS if the holder dies.
+- Trust boundary unchanged: any process running as the same OS user can read
+  the token file and the agent worktrees (KNOWN_ISSUES KI-005).
+
 ## 6. Pre-Push Secret Scanning
 
 A pre-push Git hook (`scripts/secret-scan.mjs`) scans every commit being pushed

@@ -42,7 +42,11 @@ on every endpoint and stream frame.
 - Stream log frames carry `seq`; on reconnect pass `after_seq` (WS query) or
   `Last-Event-ID` (SSE) to avoid duplicates.
 
-## Required dashboard changes after the security remediation (Antigravity)
+## Dashboard changes after the security remediation
+
+**Status: implemented on `integration/meridian-stable`** (Antigravity's BFF plus integration hardening; see `docs/INTEGRATION.md`). Contract alignment is checked mechanically by `backend/tests/test_frontend_contract.py`.
+
+### Original requirements
 
 1. **Backend-for-frontend.** Browser code must not call `http://127.0.0.1:8000`
    directly (CORS never allows `Authorization`). Add same-origin Next.js route
