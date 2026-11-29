@@ -75,6 +75,9 @@ export function useExecutionStream({
     }
 
     let disposed = false;
+    // Set once the execution reaches a terminal status (or the server closes the
+    // stream normally): no further reconnects or ticket requests after that.
+    let finished = false;
     let ws: WebSocket | null = null;
     let sse: EventSource | null = null;
     let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
@@ -82,6 +85,12 @@ export function useExecutionStream({
     const handleStreamEvent = (raw: string) => {
       try {
         const parsed = JSON.parse(raw) as StreamEvent;
+        if (parsed.type === "execution_status") {
+          const status = (parsed.payload as { status?: unknown }).status;
+          if (status === "completed" || status === "failed" || status === "cancelled") {
+            finished = true;
+          }
+        }
         if (parsed.type === "heartbeat") {
           setLastHeartbeat(parsed.timestamp);
         } else if (parsed.type === "log") {
@@ -118,6 +127,18 @@ export function useExecutionStream({
         maxSeqRef.current > 0 ? `?after_seq=${maxSeqRef.current}` : "";
       const sseUrl = `${getApiBaseUrl()}/api/v1/executions/${executionId}/stream${afterSeqQuery}`;
       sse = new EventSource(sseUrl);
+      // The backend emits named SSE events; onmessage only sees unnamed ones.
+      for (const type of ["log", "step_update", "execution_status", "heartbeat"]) {
+        sse.addEventListener(type, (event) => {
+          if (disposed) return;
+          handleStreamEvent((event as MessageEvent).data);
+          if (finished) {
+            sse?.close();
+            setConnectionState("closed");
+            setTransport("disconnected");
+          }
+        });
+      }
 
       sse.onopen = () => {
         if (disposed) return;
@@ -134,6 +155,11 @@ export function useExecutionStream({
       sse.onerror = () => {
         if (disposed) return;
         sse?.close();
+        if (finished) {
+          setConnectionState("closed");
+          setTransport("disconnected");
+          return;
+        }
         setConnectionState("reconnecting");
         setTransport("disconnected");
         setStreamError("SSE connection lost. Reconnecting in 3s...");
@@ -142,7 +168,7 @@ export function useExecutionStream({
     };
 
     const connectWsOrSse = async () => {
-      if (disposed) return;
+      if (disposed || finished) return;
       if (typeof WebSocket === "undefined") {
         connectSse();
         return;
@@ -206,8 +232,14 @@ export function useExecutionStream({
         }
       };
 
-      ws.onclose = () => {
+      ws.onclose = (event: CloseEvent) => {
         if (disposed) return;
+        if (event.code === 1000) finished = true; // server ends the stream after a terminal status
+        if (finished) {
+          setConnectionState("closed");
+          setTransport("disconnected");
+          return;
+        }
         if (opened) {
           setConnectionState("reconnecting");
           setTransport("disconnected");
