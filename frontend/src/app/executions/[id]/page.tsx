@@ -303,6 +303,11 @@ export default function ExecutionDetailPage() {
             <p className="mt-2 font-mono text-lg font-semibold text-foreground">
               {formatCostUsd(detail.usage_summary?.estimated_cost_usd)}
             </p>
+            {(detail.usage_summary?.cost_bases ?? []).some((b) => b !== "estimated") ? (
+              <p className="mt-1 font-mono text-[11px] text-subtle" data-testid="cost-partial">
+                Partial: excludes agents whose cost is unreliable or not reported
+              </p>
+            ) : null}
             <p className="mt-1 font-mono text-[11px] text-subtle">
               Duration: {formatDurationMs(detail.usage_summary?.duration_ms)}
             </p>

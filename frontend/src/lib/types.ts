@@ -91,7 +91,8 @@ export interface UsageSummary {
   output_tokens: number;
   estimated_cost_usd: number;
   duration_ms: number;
-  cost_bases?: Record<string, string>;
+  /** Bases present in this summary; cost totals include only "estimated" records. */
+  cost_bases: CostBasis[];
 }
 
 export interface ExecutionSummary {
@@ -111,6 +112,8 @@ export interface ExecutionDetail extends ExecutionSummary {
   reviews: ReviewRecord[];
   usage_summary?: UsageSummary;
 }
+
+export type CostBasis = "estimated" | "unreliable" | "unavailable";
 
 /** Returned by the BFF for POST /api/v1/executions/{id}/ws-ticket. */
 export interface WsTicketResponse {
