@@ -1,16 +1,12 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
-import {
-  ApiError,
-  meridianApi,
-  registerAuthTokenProvider,
-} from "@/lib/api";
+import { ApiError, getApiBaseUrl, meridianApi, trustedWsOrigin } from "@/lib/api";
 import type { CreateReviewRequest, CreateTaskRequest } from "@/lib/types";
 
 describe("meridianApi Client", () => {
   const originalFetch = global.fetch;
 
   beforeEach(() => {
-    registerAuthTokenProvider(null);
+    vi.restoreAllMocks();
   });
 
   afterEach(() => {
@@ -145,23 +141,27 @@ describe("meridianApi Client", () => {
     );
   });
 
-  it("attaches Authorization header when token provider is registered", async () => {
-    registerAuthTokenProvider(() => "test-in-memory-bearer-token");
-
-    global.fetch = vi.fn().mockResolvedValue({
-      ok: true,
-      json: async () => ({ status: "ok" }),
-    });
-
+  it("never sends a bearer token from the browser and always uses the BFF", async () => {
+    global.fetch = vi.fn().mockResolvedValue({ ok: true, json: async () => ({ status: "ok" }) });
     await meridianApi.health();
-    expect(global.fetch).toHaveBeenCalledWith(
-      "/api/proxy/health",
-      expect.objectContaining({
-        headers: expect.objectContaining({
-          Authorization: "Bearer test-in-memory-bearer-token",
-        }),
-      })
-    );
+    await meridianApi.listAgents();
+    for (const [url, init] of (global.fetch as ReturnType<typeof vi.fn>).mock.calls) {
+      expect(String(url).startsWith("/api/proxy/")).toBe(true);
+      const headers = init.headers as Record<string, string>;
+      expect(Object.keys(headers).map((h) => h.toLowerCase())).not.toContain("authorization");
+      expect(headers["X-Meridian-Client"]).toBe("dashboard");
+      expect(init.credentials).toBe("same-origin");
+    }
+    expect(getApiBaseUrl()).toBe("/api/proxy");
+  });
+
+  it("only trusts loopback ws(s) origins for tickets", () => {
+    expect(trustedWsOrigin("ws://127.0.0.1:8000")).toBe("ws://127.0.0.1:8000");
+    expect(trustedWsOrigin("wss://localhost:9443")).toBe("wss://localhost:9443");
+    for (const bad of ["ws://evil.example", "wss://127.0.0.1.evil.example", "http://127.0.0.1:8000",
+      "ws://user:pw@127.0.0.1:8000", "ws://127.0.0.1:8000/path", "ws://192.168.0.5:8000", "", null, 42]) {
+      expect(trustedWsOrigin(bad)).toBeNull();
+    }
   });
 
   it("throws ApiError with status and isConflict helper on 409", async () => {
@@ -186,7 +186,7 @@ describe("meridianApi Client", () => {
   it("acquires WebSocket ticket via POST /api/v1/executions/{id}/ws-ticket", async () => {
     global.fetch = vi.fn().mockResolvedValue({
       ok: true,
-      json: async () => ({ ticket: "single-use-ticket-xyz" }),
+      json: async () => ({ ticket: "single-use-ticket-xyz", ws_origin: "ws://127.0.0.1:8000" }),
     });
 
     const res = await meridianApi.acquireWsTicket("exec-999");

@@ -1,7 +1,7 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import { getApiBaseUrl, getWsBaseUrl, meridianApi } from "@/lib/api";
+import { getApiBaseUrl, meridianApi, trustedWsOrigin } from "@/lib/api";
 import type { ExecutionLogEntry, StreamEvent } from "@/lib/types";
 
 export type StreamTransport = "websocket" | "sse" | "disconnected";
@@ -150,10 +150,14 @@ export function useExecutionStream({
 
       setConnectionState("connecting");
       let ticket: string | null = null;
+      let wsOrigin: string | null = null;
 
       try {
         const ticketRes = await meridianApi.acquireWsTicket(executionId);
         ticket = ticketRes.ticket;
+        // Only ever send the ticket to the loopback origin the BFF vouched for.
+        wsOrigin = trustedWsOrigin(ticketRes.ws_origin);
+        if (!wsOrigin) throw new Error("untrusted WebSocket origin");
       } catch {
         if (disposed) return;
         setStreamError(
@@ -167,7 +171,7 @@ export function useExecutionStream({
       let opened = false;
       const afterSeqQuery =
         maxSeqRef.current > 0 ? `?after_seq=${maxSeqRef.current}` : "";
-      const wsUrl = `${getWsBaseUrl()}/ws/executions/${executionId}${afterSeqQuery}`;
+      const wsUrl = `${wsOrigin}/ws/executions/${encodeURIComponent(executionId)}${afterSeqQuery}`;
 
       try {
         // Authenticate via documented single-use ticket subprotocol

@@ -20,37 +20,38 @@ import type {
   WsTicketResponse,
 } from "./types";
 
-const DEFAULT_API_URL = "http://localhost:8000";
-
-export type AuthTokenProvider = () => string | null | Promise<string | null>;
-let currentTokenProvider: AuthTokenProvider | null = null;
-
 /**
- * Register an injectable authorization token provider.
- * Keeps tokens in-memory without exposing to URLs or localStorage.
+ * Browser API client. Every call goes to the same-origin BFF (`/api/proxy`),
+ * which holds the bearer token server-side. There is deliberately no way to
+ * point the browser at the backend directly (no public build-time URL
+ * overrides) and no way to give the browser a token.
  */
-export function registerAuthTokenProvider(
-  provider: AuthTokenProvider | null
-): void {
-  currentTokenProvider = provider;
-}
+export const API_BASE = "/api/proxy";
+export const CLIENT_HEADER = "X-Meridian-Client";
+export const CLIENT_HEADER_VALUE = "dashboard";
+
+const LOOPBACK_HOSTS = new Set(["127.0.0.1", "localhost", "[::1]"]);
 
 export function getApiBaseUrl(): string {
-  if (process.env.NEXT_PUBLIC_API_URL) {
-    return process.env.NEXT_PUBLIC_API_URL.replace(/\/+$/, "");
-  }
-  // In the browser, route all calls through the secure same-origin server proxy
-  if (typeof window !== "undefined") {
-    return "/api/proxy";
-  }
-  return DEFAULT_API_URL;
+  return API_BASE;
 }
 
-export function getWsBaseUrl(): string {
-  if (process.env.NEXT_PUBLIC_WS_URL) {
-    return process.env.NEXT_PUBLIC_WS_URL.replace(/\/+$/, "");
+/**
+ * Validates the WebSocket origin supplied by the BFF before a ticket is sent to
+ * it: ws(s) scheme, loopback host, no credentials or path. Returns null if unsafe.
+ */
+export function trustedWsOrigin(candidate: unknown): string | null {
+  if (typeof candidate !== "string") return null;
+  try {
+    const url = new URL(candidate);
+    if (url.protocol !== "ws:" && url.protocol !== "wss:") return null;
+    if (!LOOPBACK_HOSTS.has(url.hostname)) return null;
+    if (url.username || url.password) return null;
+    if ((url.pathname && url.pathname !== "/") || url.search || url.hash) return null;
+    return `${url.protocol}//${url.host}`;
+  } catch {
+    return null;
   }
-  return "ws://127.0.0.1:8000";
 }
 
 export class ApiError extends Error {
@@ -82,22 +83,14 @@ async function request<T>(path: string, init?: RequestInit): Promise<T> {
   const headers: Record<string, string> = {
     "Content-Type": "application/json",
     ...(init?.headers as Record<string, string>),
+    [CLIENT_HEADER]: CLIENT_HEADER_VALUE,
   };
-
-  if (currentTokenProvider) {
-    try {
-      const token = await currentTokenProvider();
-      if (token) {
-        headers["Authorization"] = `Bearer ${token}`;
-      }
-    } catch {
-      // Ignore provider error, fall back to unauthenticated request
-    }
-  }
 
   const response = await fetch(url, {
     ...init,
     headers,
+    credentials: "same-origin",
+    cache: "no-store",
   });
 
   if (!response.ok) {

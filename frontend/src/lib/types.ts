@@ -112,8 +112,14 @@ export interface ExecutionDetail extends ExecutionSummary {
   usage_summary?: UsageSummary;
 }
 
+/** Returned by the BFF for POST /api/v1/executions/{id}/ws-ticket. */
 export interface WsTicketResponse {
   ticket: string;
+  expires_in: number;
+  subprotocols: string[];
+  url: string;
+  /** Added server-side by the BFF from the validated backend origin. */
+  ws_origin: string;
 }
 
 export interface CreateTaskRequest {
