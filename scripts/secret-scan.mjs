@@ -9,7 +9,8 @@
 // To allow a known-safe line, append the marker:  meridian-secret-scan:allow
 
 import { execFileSync } from "node:child_process";
-import { readFileSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { existsSync, readFileSync } from "node:fs";
 
 const RULES = [
   ["GitHub token", /\b(?:ghp|gho|ghu|ghs|ghr)_[A-Za-z0-9]{36,}\b/],
@@ -37,6 +38,17 @@ const BLOCKED_PATHS = [
 ];
 const ALLOWED_PATHS = [/(^|\/)\.env\.example$/];
 const ALLOW_MARKER = "meridian-secret-scan:allow";
+// Reviewed false positives (synthetic test fixtures, documentation), pinned by
+// file path + SHA-256 of the trimmed line. Pinning by content keeps historical
+// commits scannable without rewriting history, and any edit to a pinned line,
+// or the same text in another file, is flagged again.
+const ALLOWLIST_FILE = ".secret-scan-allowlist.json";
+const ALLOWED_FINGERPRINTS = new Set(
+  existsSync(ALLOWLIST_FILE)
+    ? JSON.parse(readFileSync(ALLOWLIST_FILE, "utf8")).entries.map((e) => `${e.path}#${e.sha256}`)
+    : []
+);
+const fingerprint = (path, line) => `${path}#${createHash("sha256").update(line.trim()).digest("hex")}`;
 const SELF = "scripts/secret-scan.mjs";
 
 const git = (...args) =>
@@ -53,6 +65,7 @@ function checkPath(path, where) {
 
 function checkLine(path, lineNo, line, where) {
   if (path === SELF || line.includes(ALLOW_MARKER)) return;
+  if (ALLOWED_FINGERPRINTS.has(fingerprint(path, line))) return;
   for (const [name, re] of RULES) {
     if (re.test(line)) {
       // Never echo the secret itself.
