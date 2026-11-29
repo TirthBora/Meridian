@@ -50,11 +50,11 @@ export interface AgentSummary {
   branch: string;
   worktree_path: string;
   capabilities: string[];
-  provider?: string;
+  provider?: string | null;
   model?: string | null;
   model_verified?: boolean;
-  auth_profile?: string;
-  health_detail?: string;
+  auth_profile?: string | null;
+  health_detail?: string | null;
   last_probed_at?: string | null;
 }
 
@@ -98,7 +98,7 @@ export interface UsageSummary {
 export interface ExecutionSummary {
   id: string;
   task_id: string;
-  task_title?: string;
+  task_title?: string | null;
   mode: ExecutionMode;
   status: ExecutionStatus;
   started_at: string | null;
@@ -165,8 +165,8 @@ export interface StreamEvent {
 
 export interface ReviewFinding {
   severity: "info" | "warning" | "error";
-  file?: string;
-  line?: number;
+  file?: string | null;
+  line?: number | null;
   message: string;
 }
 
