@@ -46,3 +46,68 @@ async def validate_workspace(path: Path, expected_branch: str) -> None:
         raise WorkspaceError(
             f"{path.name} is on branch '{branch}', expected '{expected_branch}'; refusing to launch"
         )
+
+
+class WorkspaceBusy(WorkspaceError):
+    """Another process (e.g. a second Meridian backend) is running this agent's worktree."""
+
+
+async def lock_path_for(path: Path, *, use_git: bool, fallback_dir: Path) -> Path:
+    """Where the cross-process lock for an agent worktree lives.
+
+    For a real worktree: its git admin dir (``<repo>/.git/worktrees/<name>/``),
+    which is outside the working tree and shared by every process using that
+    worktree regardless of MERIDIAN_HOME. Otherwise a hashed file under
+    ``fallback_dir`` (used when workspace validation is disabled, e.g. tests).
+    """
+    if use_git:
+        return Path(await _git(path, "rev-parse", "--absolute-git-dir")) / "meridian-agent.lock"
+    import hashlib
+
+    digest = hashlib.sha256(os.path.normcase(str(Path(path).resolve())).encode()).hexdigest()[:24]
+    return fallback_dir / f"{digest}.lock"
+
+
+class WorktreeLock:
+    """Exclusive, non-blocking OS file lock (released by the OS if the holder dies)."""
+
+    def __init__(self, path: Path) -> None:
+        self.path = path
+        self._fd: int | None = None
+
+    def acquire(self) -> None:
+        self.path.parent.mkdir(parents=True, exist_ok=True)
+        fd = os.open(self.path, os.O_RDWR | os.O_CREAT, 0o600)
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                os.lseek(fd, 0, os.SEEK_SET)
+                msvcrt.locking(fd, msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(fd, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except OSError as exc:
+            os.close(fd)
+            raise WorkspaceBusy(
+                "agent worktree is busy: another Meridian process is running this agent"
+            ) from exc
+        self._fd = fd
+
+    def release(self) -> None:
+        if self._fd is None:
+            return
+        try:
+            if os.name == "nt":
+                import msvcrt
+
+                os.lseek(self._fd, 0, os.SEEK_SET)
+                msvcrt.locking(self._fd, msvcrt.LK_UNLCK, 1)
+            else:
+                import fcntl
+
+                fcntl.flock(self._fd, fcntl.LOCK_UN)
+        finally:
+            os.close(self._fd)
+            self._fd = None

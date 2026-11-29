@@ -19,7 +19,7 @@ from pathlib import Path
 from typing import Any, Literal
 
 from meridian.adapters.process import LaunchSpec, ProcessRunner
-from meridian.adapters.workspace import WorkspaceError, validate_workspace
+from meridian.adapters.workspace import WorkspaceError, WorktreeLock, lock_path_for, validate_workspace
 from meridian.config import MeridianSettings
 from meridian.schemas.enums import AgentHealth, AgentId, CostBasis
 from meridian.security.env_sanitizer import EnvSanitizer
@@ -184,9 +184,16 @@ class BaseAgentAdapter(ABC):
         timeout_sec: float | None = None,
     ) -> ExecutionResult:
         started = time.monotonic()
+        lock: WorktreeLock | None = None
         try:
             await self.validate_workspace()
             spec = self.launch_spec(prompt)
+            # Cross-process exclusion: one agent run per worktree across all
+            # Meridian processes (the scheduler's asyncio locks are per-process).
+            lock = WorktreeLock(await lock_path_for(
+                self.workspace, use_git=self.settings.validate_workspaces,
+                fallback_dir=self.settings.home / "locks"))
+            lock.acquire()
         except (WorkspaceError, ValueError, FileNotFoundError) as exc:
             return ExecutionResult(
                 success=False,
@@ -243,14 +250,17 @@ class BaseAgentAdapter(ABC):
                 event.text = self.redactor.redact(event.text)
                 await emit(event)
 
-        outcome = await self.runner.run(
-            spec,
-            key=execution_key,
-            on_line=on_line,
-            timeout_sec=timeout_sec or self.settings.default_step_timeout_sec,
-            max_bytes=self.settings.max_output_bytes,
-            max_line_chars=self.settings.max_line_chars,
-        )
+        try:
+            outcome = await self.runner.run(
+                spec,
+                key=execution_key,
+                on_line=on_line,
+                timeout_sec=timeout_sec or self.settings.default_step_timeout_sec,
+                max_bytes=self.settings.max_output_bytes,
+                max_line_chars=self.settings.max_line_chars,
+            )
+        finally:
+            lock.release()
         await flush_text()
         output = state.final_text if state.final_text is not None else "".join(state.text_parts)
         output = self.redactor.redact(output)
