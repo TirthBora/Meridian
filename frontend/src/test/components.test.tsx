@@ -46,3 +46,24 @@ describe("UI Components", () => {
     expect(screen.getByText("Parallel Branch 2")).toBeInTheDocument();
   });
 });
+
+describe("Agents page deep probe", () => {
+  it("requires a confirming second click before running a paid deep probe", async () => {
+    const { meridianApi } = await import("@/lib/api");
+    const AgentsPage = (await import("@/app/agents/page")).default;
+    const { render, screen, fireEvent, waitFor } = await import("@testing-library/react");
+    const agent = {
+      id: "claude", name: "Claude Pro", role: "r", cli_command: "cpro", cli_version: null, available: true,
+      health: "ready", branch: "b", worktree_path: "~/w", capabilities: [],
+    };
+    vi.spyOn(meridianApi, "listAgents").mockResolvedValue({ agents: [agent] } as never);
+    const probe = vi.spyOn(meridianApi, "probeAgent").mockResolvedValue(agent as never);
+    render(<AgentsPage />);
+    const button = await screen.findByText("Deep Probe");
+    fireEvent.click(button);
+    expect(probe).not.toHaveBeenCalled();
+    fireEvent.click(await screen.findByText("Confirm: uses tokens"));
+    await waitFor(() => expect(probe).toHaveBeenCalledWith("claude", { deep: true }));
+    expect(probe).toHaveBeenCalledTimes(1);
+  });
+});

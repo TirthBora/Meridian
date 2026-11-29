@@ -17,6 +17,8 @@ export default function AgentsPage() {
   const [error, setError] = useState<string | null>(null);
   const [probingAgent, setProbingAgent] = useState<string | null>(null);
   const [actionNotice, setActionNotice] = useState<string | null>(null);
+  // A deep probe runs a real (paid) prompt on the agent: require a second click.
+  const [confirmDeep, setConfirmDeep] = useState<AgentId | null>(null);
 
   const loadAgents = async () => {
     try {
@@ -200,9 +202,21 @@ export default function AgentsPage() {
                     variant="secondary"
                     className="flex-1"
                     disabled={isQuickProbing || isDeepProbing}
-                    onClick={() => handleProbe(agent.id, true)}
+                    title="Runs a short real prompt on this agent; consumes tokens"
+                    onClick={() => {
+                      if (confirmDeep !== agent.id) {
+                        setConfirmDeep(agent.id);
+                        return;
+                      }
+                      setConfirmDeep(null);
+                      handleProbe(agent.id, true);
+                    }}
                   >
-                    {isDeepProbing ? "Running..." : "Deep Probe"}
+                    {isDeepProbing
+                      ? "Running..."
+                      : confirmDeep === agent.id
+                        ? "Confirm: uses tokens"
+                        : "Deep Probe"}
                   </Button>
                 </div>
               </Card>
