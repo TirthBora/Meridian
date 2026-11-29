@@ -1,0 +1,240 @@
+"use client";
+
+import { useCallback, useEffect, useRef, useState } from "react";
+import { getApiBaseUrl, getWsBaseUrl, meridianApi } from "@/lib/api";
+import type { ExecutionLogEntry, StreamEvent } from "@/lib/types";
+
+export type StreamTransport = "websocket" | "sse" | "disconnected";
+export type StreamConnectionState =
+  | "connecting"
+  | "connected"
+  | "reconnecting"
+  | "closed";
+
+export interface UseExecutionStreamOptions {
+  executionId: string;
+  enabled?: boolean;
+  onEvent?: (event: StreamEvent) => void;
+}
+
+export interface UseExecutionStreamResult {
+  logs: ExecutionLogEntry[];
+  connectionState: StreamConnectionState;
+  transport: StreamTransport;
+  lastHeartbeat: string | null;
+  streamError: string | null;
+  clearLogs: () => void;
+  appendLogs: (entries: ExecutionLogEntry[]) => void;
+}
+
+export function useExecutionStream({
+  executionId,
+  enabled = true,
+  onEvent,
+}: UseExecutionStreamOptions): UseExecutionStreamResult {
+  const [logs, setLogs] = useState<ExecutionLogEntry[]>([]);
+  const [connectionState, setConnectionState] =
+    useState<StreamConnectionState>("closed");
+  const [transport, setTransport] = useState<StreamTransport>("disconnected");
+  const [lastHeartbeat, setLastHeartbeat] = useState<string | null>(null);
+  const [streamError, setStreamError] = useState<string | null>(null);
+
+  const onEventRef = useRef(onEvent);
+  onEventRef.current = onEvent;
+  const maxSeqRef = useRef<number>(0);
+
+  const appendLogs = useCallback((entries: ExecutionLogEntry[]) => {
+    if (entries.length === 0) return;
+    setLogs((prev) => {
+      const seen = new Set(prev.map((item) => item.seq));
+      const merged = [...prev];
+      for (const entry of entries) {
+        if (!seen.has(entry.seq)) {
+          seen.add(entry.seq);
+          merged.push(entry);
+        }
+        if (entry.seq > maxSeqRef.current) {
+          maxSeqRef.current = entry.seq;
+        }
+      }
+      return merged.sort((a, b) => a.seq - b.seq);
+    });
+  }, []);
+
+  const clearLogs = useCallback(() => {
+    setLogs([]);
+    maxSeqRef.current = 0;
+  }, []);
+
+  useEffect(() => {
+    if (!enabled || !executionId) {
+      setConnectionState("closed");
+      setTransport("disconnected");
+      setStreamError(null);
+      return;
+    }
+
+    let disposed = false;
+    let ws: WebSocket | null = null;
+    let sse: EventSource | null = null;
+    let reconnectTimer: ReturnType<typeof setTimeout> | null = null;
+
+    const handleStreamEvent = (raw: string) => {
+      try {
+        const parsed = JSON.parse(raw) as StreamEvent;
+        if (parsed.type === "heartbeat") {
+          setLastHeartbeat(parsed.timestamp);
+        } else if (parsed.type === "log") {
+          const payload = parsed.payload as Partial<ExecutionLogEntry>;
+          if (typeof payload.message === "string") {
+            const seq = typeof payload.seq === "number" ? payload.seq : Date.now();
+            appendLogs([
+              {
+                seq,
+                execution_id: executionId,
+                step_id: payload.step_id ?? null,
+                agent_id: payload.agent_id ?? null,
+                stream: payload.stream ?? "stdout",
+                message: payload.message,
+                timestamp: parsed.timestamp,
+              },
+            ]);
+          }
+        }
+        onEventRef.current?.(parsed);
+      } catch {
+        // Ignore malformed stream frames
+      }
+    };
+
+    const connectSse = () => {
+      if (disposed || typeof EventSource === "undefined") {
+        setConnectionState("closed");
+        setTransport("disconnected");
+        return;
+      }
+      setConnectionState("connecting");
+      const afterSeqQuery =
+        maxSeqRef.current > 0 ? `?after_seq=${maxSeqRef.current}` : "";
+      const sseUrl = `${getApiBaseUrl()}/api/v1/executions/${executionId}/stream${afterSeqQuery}`;
+      sse = new EventSource(sseUrl);
+
+      sse.onopen = () => {
+        if (disposed) return;
+        setConnectionState("connected");
+        setTransport("sse");
+        setStreamError(null);
+      };
+
+      sse.onmessage = (event) => {
+        if (disposed) return;
+        handleStreamEvent(event.data);
+      };
+
+      sse.onerror = () => {
+        if (disposed) return;
+        sse?.close();
+        setConnectionState("reconnecting");
+        setTransport("disconnected");
+        setStreamError("SSE connection lost. Reconnecting in 3s...");
+        reconnectTimer = setTimeout(connectWsOrSse, 3000);
+      };
+    };
+
+    const connectWsOrSse = async () => {
+      if (disposed) return;
+      if (typeof WebSocket === "undefined") {
+        connectSse();
+        return;
+      }
+
+      setConnectionState("connecting");
+      let ticket: string | null = null;
+
+      try {
+        const ticketRes = await meridianApi.acquireWsTicket(executionId);
+        ticket = ticketRes.ticket;
+      } catch {
+        if (disposed) return;
+        setStreamError(
+          "WebSocket ticket unavailable. Falling back to authenticated SSE stream..."
+        );
+        connectSse();
+        return;
+      }
+
+      if (disposed) return;
+      let opened = false;
+      const afterSeqQuery =
+        maxSeqRef.current > 0 ? `?after_seq=${maxSeqRef.current}` : "";
+      const wsUrl = `${getWsBaseUrl()}/ws/executions/${executionId}${afterSeqQuery}`;
+
+      try {
+        // Authenticate via documented single-use ticket subprotocol
+        ws = new WebSocket(wsUrl, ["meridian.v1", `meridian.ticket.${ticket}`]);
+      } catch {
+        if (disposed) return;
+        connectSse();
+        return;
+      }
+
+      ws.onopen = () => {
+        if (disposed) return;
+        opened = true;
+        setConnectionState("connected");
+        setTransport("websocket");
+        setStreamError(null);
+      };
+
+      ws.onmessage = (event) => {
+        if (disposed) return;
+        handleStreamEvent(String(event.data));
+      };
+
+      ws.onerror = () => {
+        if (disposed) return;
+        if (!opened) {
+          ws?.close();
+          setStreamError(
+            "WebSocket connection rejected, falling back to authenticated SSE..."
+          );
+          connectSse();
+        }
+      };
+
+      ws.onclose = () => {
+        if (disposed) return;
+        if (opened) {
+          setConnectionState("reconnecting");
+          setTransport("disconnected");
+          setStreamError(
+            "WebSocket disconnected. Acquiring fresh ticket and reconnecting in 3s..."
+          );
+          reconnectTimer = setTimeout(connectWsOrSse, 3000);
+        }
+      };
+    };
+
+    connectWsOrSse();
+
+    return () => {
+      disposed = true;
+      if (reconnectTimer) clearTimeout(reconnectTimer);
+      ws?.close();
+      sse?.close();
+      setConnectionState("closed");
+      setTransport("disconnected");
+      setStreamError(null);
+    };
+  }, [executionId, enabled, appendLogs]);
+
+  return {
+    logs,
+    connectionState,
+    transport,
+    lastHeartbeat,
+    streamError,
+    clearLogs,
+    appendLogs,
+  };
+}

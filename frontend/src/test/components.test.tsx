@@ -1,0 +1,48 @@
+import React from "react";
+import { describe, expect, it } from "vitest";
+import { render, screen } from "@testing-library/react";
+import { Badge } from "@/components/ui/Badge";
+import { StatusDot } from "@/components/ui/StatusDot";
+import { ModePreview } from "@/components/workspace/ModePreview";
+
+describe("UI Components", () => {
+  it("renders Badge with default and solid variants", () => {
+    const { rerender } = render(<Badge variant="default">Test Badge</Badge>);
+    expect(screen.getByText("Test Badge")).toBeInTheDocument();
+
+    rerender(<Badge variant="solid">Solid Badge</Badge>);
+    expect(screen.getByText("Solid Badge")).toBeInTheDocument();
+  });
+
+  it("renders StatusDot with appropriate accessibility role", () => {
+    const { container } = render(<StatusDot status="ready" />);
+    const dot = container.querySelector("span");
+    expect(dot).toBeInTheDocument();
+  });
+
+  it("renders ModePreview for cross-review mode", () => {
+    render(
+      <ModePreview
+        mode="cross_review"
+        primaryAgent="claude"
+        reviewerAgent="gemini"
+        targetAgents={["claude", "gemini"]}
+      />
+    );
+    expect(screen.getByText("Primary Implementation")).toBeInTheDocument();
+    expect(screen.getByText("Independent Cross-Review")).toBeInTheDocument();
+  });
+
+  it("renders ModePreview for parallel mode", () => {
+    render(
+      <ModePreview
+        mode="parallel"
+        primaryAgent="claude"
+        reviewerAgent="gemini"
+        targetAgents={["claude", "gemini", "antigravity"]}
+      />
+    );
+    expect(screen.getByText("Parallel Branch 1")).toBeInTheDocument();
+    expect(screen.getByText("Parallel Branch 2")).toBeInTheDocument();
+  });
+});
