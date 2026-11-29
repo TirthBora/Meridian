@@ -236,3 +236,20 @@ async def test_pause_reports_that_running_steps_continue(client):
     await client.post(f"/api/v1/executions/{execution_id}/cancel")
     final = await wait_terminal(client, execution_id)
     assert final["active_step_ids"] == [] and final["status"] == "cancelled"
+
+
+async def test_cancel_immediately_after_retry_stops_the_new_run(client):
+    """Regression: cancel arriving while a step is being prepared (before its
+    process key is registered) used to miss it, leaving the run going."""
+    created = await _task(client, prompt="[[SLEEP]]")
+    first = created["execution"]["id"]
+    await client.post(f"/api/v1/executions/{first}/cancel")
+    await wait_terminal(client, first)
+    for _ in range(5):
+        retried = (await client.post(f"/api/v1/executions/{first}/retry")).json()
+        response = await client.post(f"/api/v1/executions/{retried['id']}/cancel")
+        assert response.status_code == 200
+        detail = await wait_terminal(client, retried["id"], timeout=20)
+        assert detail["status"] == "cancelled"
+        assert all(s["status"] in ("cancelled", "skipped") for s in detail["steps"])
+        first = retried["id"]

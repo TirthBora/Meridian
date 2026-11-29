@@ -206,14 +206,22 @@ class ExecutionScheduler:
         self._cancelled.add(execution_id)
         if execution_id in self._gates:
             self._gates[execution_id].set()  # a paused run must wake up to finish
-        for agent_id, key in list(self._live_keys.get(execution_id, ())):
-            await self.registry.get(agent_id).cancel(key)
         task = self._runs.get(execution_id)
-        if task is not None:
-            try:
-                await asyncio.wait_for(asyncio.shield(task), timeout=wait_sec)
-            except asyncio.TimeoutError:
+        # A step may register (or spawn) its process after this call started, so
+        # keep cancelling live keys until the run has actually finished.
+        deadline = asyncio.get_running_loop().time() + wait_sec
+        while True:
+            for agent_id, key in list(self._live_keys.get(execution_id, ())):
+                await self.registry.get(agent_id).cancel(key)
+            if task is None or task.done():
+                break
+            if asyncio.get_running_loop().time() >= deadline:
                 logger.warning("execution %s did not stop within %.0fs", execution_id, wait_sec)
+                break
+            try:
+                await asyncio.wait_for(asyncio.shield(task), timeout=0.2)
+            except asyncio.TimeoutError:
+                continue
 
     async def retry(self, execution_id: str) -> str:
         async with self.db.session() as s:
@@ -349,6 +357,10 @@ class ExecutionScheduler:
                             f"step {st.order} ({st.step_type.value}) started on {st.agent_id.value}")
             key = f"{execution_id}:{st.id}"
             self._live_keys.setdefault(execution_id, set()).add((st.agent_id, key))
+            if execution_id in self._cancelled:  # cancelled while this step was being prepared
+                self._live_keys[execution_id].discard((st.agent_id, key))
+                await self._update_step(execution_id, st, status=StepStatus.CANCELLED, error="cancelled")
+                return StepStatus.CANCELLED
 
             async def on_event(event: AgentEvent) -> None:
                 if event.kind not in LOGGED_KINDS or not event.text:
