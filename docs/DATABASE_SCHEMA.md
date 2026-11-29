@@ -1,6 +1,34 @@
 # Meridian Database Schema (SQLite / SQLAlchemy)
 
+> **Status:** PROPOSAL — additions documented by Claude Pro (`cpro`) on
+> `recovery/claude-backend`; implemented in Alembic revision `0001`. Pending review.
+
 Database file: `~/.meridian/meridian.db` (configurable via `MERIDIAN_DB_PATH`).
+
+Implementation rules:
+- One declarative `Base` (`backend/meridian/db/base.py`) and one model package
+  (`backend/meridian/db/models/`); async SQLAlchemy (`aiosqlite`) throughout.
+- Schema changes only through versioned Alembic migrations (`backend/alembic/`);
+  the app migrates to head on startup. `create_all` is not used at runtime.
+- SQLite pragmas per connection: `foreign_keys=ON`, `journal_mode=WAL`, `busy_timeout=5000`.
+- Datetimes are stored as UTC and returned timezone-aware.
+- Log `message`, step `prompt`/`output_text`, error messages and shared-context
+  `content` are stored **after** secret redaction.
+
+## Documented additions to the original table definitions
+
+| Table | Addition | Why |
+|---|---|---|
+| `agents` | `provider TEXT NULL`, `model TEXT NULL`, `model_verified BOOLEAN NOT NULL DEFAULT 0`, `auth_profile TEXT NULL`, `health_detail TEXT NULL` | Record identity per environment without secrets; `model` only when a CLI reported it |
+| `execution_steps` | `error_message TEXT NULL`; `UNIQUE(execution_id, step_order)` | Per-step failure reason; stable ordering |
+| `execution_logs` | `UNIQUE(execution_id, seq)`; `step_id ON DELETE SET NULL` | Gap-free, duplicate-free stream resume by `seq` |
+| `usage_records` | `cache_read_tokens INTEGER`, `cache_write_tokens INTEGER`, `cost_basis TEXT NOT NULL DEFAULT 'unavailable'` (`estimated\|unreliable\|unavailable`), `provider TEXT NULL` | Honest accounting: costs are only trusted when basis is `estimated` |
+| `shared_context_entries` | `execution_id` FK → `execution_runs.id ON DELETE SET NULL` | Context entries can't reference unknown executions |
+| all child tables | FKs to `execution_runs.id ON DELETE CASCADE` | Deleting a run removes its steps, logs, reviews, usage |
+| `reviews` | CHECK constraint `ck_reviews_independent_reviewer` (`reviewer_agent != author_agent`) | Self-review impossible at the DB level |
+
+Agent rows are seeded idempotently on startup: `claude` → `cpro`,
+`gemini` → `claude` (Gemini-backed), `antigravity` → `agy`.
 
 ## Tables
 
