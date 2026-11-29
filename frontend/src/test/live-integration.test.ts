@@ -11,7 +11,7 @@
  * (backend/tests/fakes/serve_fake_backend.py) unless paid runs are authorized.
  */
 import { describe, expect, it } from "vitest";
-import { getServerApiToken, getBackendBaseUrl } from "@/server/token";
+import { getBackendBaseUrl, getBackendWsOrigin, getServerApiToken } from "@/server/token";
 import { handleProxyRequest } from "@/server/proxy";
 import { NextRequest } from "next/server";
 import WebSocket from "ws";
@@ -19,6 +19,8 @@ import fs from "node:fs";
 import path from "node:path";
 
 const LIVE = process.env.MERIDIAN_LIVE_TESTS === "1" && Boolean(process.env.MERIDIAN_BACKEND_URL);
+// The dashboard origin the backend under test allows (first configured one).
+const DASHBOARD_ORIGIN = (process.env.MERIDIAN_DASHBOARD_ORIGINS ?? "http://localhost:3000").split(",")[0].trim();
 
 describe.skipIf(!LIVE)("Live Backend Integration (explicit opt-in only)", () => {
   const backendUrl = getBackendBaseUrl();
@@ -135,10 +137,11 @@ describe.skipIf(!LIVE)("Live Backend Integration (explicit opt-in only)", () => 
     const wsTicket = ticketJson.ticket;
 
     // Test ticketed WebSocket connection
-    const wsUrl = `ws://127.0.0.1:8000/ws/executions/${executionId}`;
+    // Always the configured backend, never a hard-coded address.
+    const wsUrl = `${getBackendWsOrigin()}/ws/executions/${executionId}`;
     const ws = new WebSocket(wsUrl, ["meridian.v1", `meridian.ticket.${wsTicket}`], {
       headers: {
-        Origin: "http://localhost:3000",
+        Origin: DASHBOARD_ORIGIN,
       },
     });
 
@@ -160,7 +163,7 @@ describe.skipIf(!LIVE)("Live Backend Integration (explicit opt-in only)", () => 
       ["meridian.v1", `meridian.ticket.${wsTicket}`],
       {
         headers: {
-          Origin: "http://localhost:3000",
+          Origin: DASHBOARD_ORIGIN,
         },
       }
     );
@@ -371,9 +374,9 @@ describe.skipIf(!LIVE)("Live Backend Integration (explicit opt-in only)", () => 
   });
 
   it("verifies handleProxyRequest routes requests through BFF without leaking token to client", async () => {
-    const req = new NextRequest("http://localhost:3000/api/proxy/api/v1/agents", {
+    const req = new NextRequest(`${DASHBOARD_ORIGIN}/api/proxy/api/v1/agents`, {
       method: "GET",
-      headers: { host: "localhost:3000", "sec-fetch-site": "same-origin" },
+      headers: { host: new URL(DASHBOARD_ORIGIN).host, "sec-fetch-site": "same-origin" },
     });
 
     const res = await handleProxyRequest(req, ["api", "v1", "agents"]);
