@@ -3,6 +3,7 @@
 import React, { useEffect, useState } from "react";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
+import { CommandCenter } from "@/components/CommandCenter";
 import { Card, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
 import { StatusDot } from "@/components/ui/StatusDot";
@@ -105,6 +106,9 @@ export default function OverviewPage() {
           <p className="font-mono text-xs text-zinc-200">{error}</p>
         </Card>
       ) : null}
+
+      {/* Multi-Agent Command Center & 3-Panel CLI Terminals */}
+      <CommandCenter />
 
       {/* Telemetry Summary */}
       <div className="grid grid-cols-1 gap-4 sm:grid-cols-2 lg:grid-cols-4">

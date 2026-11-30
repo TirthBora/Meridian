@@ -1,15 +1,28 @@
 "use client";
 
-import React, { useState } from "react";
+import React, { useEffect, useState } from "react";
 import { useRouter } from "next/navigation";
 import { AppShell } from "@/components/layout/AppShell";
 import { Card, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Button } from "@/components/ui/Button";
 import { ModePreview } from "@/components/workspace/ModePreview";
+import { PlanPreviewPanel } from "@/components/workspace/PlanPreviewPanel";
 import { ApiError, meridianApi } from "@/lib/api";
-import type { AgentId, ExecutionMode } from "@/lib/types";
+import type {
+  AgentId,
+  AgentSummary,
+  CreateTaskRequest,
+  ExecutionMode,
+  PermissionProfile,
+  PlanPreview,
+} from "@/lib/types";
 
 const MODES: { id: ExecutionMode; label: string; description: string }[] = [
+  {
+    id: "auto",
+    label: "Auto",
+    description: "Meridian analyses the task and picks mode and agents by role (preview shows why)",
+  },
   {
     id: "single",
     label: "Single",
@@ -33,7 +46,12 @@ const MODES: { id: ExecutionMode; label: string; description: string }[] = [
   {
     id: "consensus",
     label: "Consensus",
-    description: "Multiple proposals synthesized by primary agent",
+    description: "Independent analyses; primary reports agreements & disagreements",
+  },
+  {
+    id: "collaborative",
+    label: "Collaborative",
+    description: "Primary plans, each agent does its part, primary integrates",
   },
 ];
 
@@ -51,8 +69,31 @@ export default function WorkspacePage() {
     "gemini",
   ]);
   const [autoStart, setAutoStart] = useState(true);
+  const [permissionProfile, setPermissionProfile] = useState<PermissionProfile>("read_only");
+  const [reviseAfterReview, setReviseAfterReview] = useState(true);
+  const [requireApproval, setRequireApproval] = useState(false);
+  const [reviewRounds, setReviewRounds] = useState(1);
+  const [verifyTests, setVerifyTests] = useState(false);
+  const [preview, setPreview] = useState<PlanPreview | null>(null);
+  const [previewing, setPreviewing] = useState(false);
+  const [paused, setPaused] = useState<Record<string, string>>({});
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  // Paused agents (e.g. Antigravity while its quota is exhausted) stay visible
+  // but cannot be selected; the backend refuses them as well.
+  useEffect(() => {
+    meridianApi
+      .listAgents()
+      .then(({ agents }: { agents: AgentSummary[] }) => {
+        const map: Record<string, string> = {};
+        for (const a of agents) if (a.paused) map[a.id] = a.paused_reason ?? "paused";
+        setPaused(map);
+        setTargetAgents((prev) => prev.filter((a) => !map[a]));
+      })
+      .catch(() => undefined);
+  }, []);
+  const agentLabel = (a: AgentId) => (paused[a] ? `${a} (paused: ${paused[a]})` : a);
 
   const toggleTargetAgent = (agent: AgentId) => {
     setTargetAgents((prev) =>
@@ -78,17 +119,8 @@ export default function WorkspacePage() {
 
     setSubmitting(true);
     try {
-      const response = await meridianApi.createTask({
-        title: title.trim(),
-        prompt: prompt.trim(),
-        mode,
-        primary_agent: primaryAgent,
-        reviewer_agent: mode === "cross_review" ? reviewerAgent : null,
-        target_agents:
-          targetAgents.length > 0 ? targetAgents : [primaryAgent],
-        auto_start: autoStart,
-        metadata: {},
-      });
+      // The backend re-validates everything; this is only the user's request.
+      const response = await meridianApi.createTask(buildPayload());
       router.push(`/executions/${response.execution.id}`);
     } catch (err) {
       setError(
@@ -96,6 +128,41 @@ export default function WorkspacePage() {
       );
     } finally {
       setSubmitting(false);
+    }
+  };
+
+  function buildPayload(): CreateTaskRequest {
+    const isAuto = mode === "auto";
+    return {
+      title: title.trim(),
+      prompt: prompt.trim(),
+      mode,
+      primary_agent: isAuto ? null : primaryAgent,
+      reviewer_agent: mode === "cross_review" ? reviewerAgent : null,
+      target_agents: isAuto ? [] : targetAgents.length > 0 ? targetAgents : [primaryAgent],
+      auto_start: autoStart,
+      metadata: {},
+      permission_profile: permissionProfile,
+      revise_after_review: mode === "cross_review" ? reviseAfterReview : false,
+      require_approval: requireApproval,
+      review_rounds: reviewRounds,
+      verify_tests: permissionProfile === "workspace_edit" ? verifyTests : false,
+    };
+  }
+
+  const handlePreview = async () => {
+    setError(null);
+    if (!title.trim() || !prompt.trim()) {
+      setError("Title and prompt are required for a preview.");
+      return;
+    }
+    setPreviewing(true);
+    try {
+      setPreview(await meridianApi.previewPlan(buildPayload()));
+    } catch (err) {
+      setError(err instanceof ApiError ? err.message : "Failed to preview the plan.");
+    } finally {
+      setPreviewing(false);
     }
   };
 
@@ -199,8 +266,8 @@ export default function WorkspacePage() {
                   className="h-9 w-full rounded-md border border-border bg-background px-3 font-mono text-xs text-foreground focus:border-zinc-500 focus:outline-none"
                 >
                   {AGENTS.map((a) => (
-                    <option key={a} value={a}>
-                      {a}
+                    <option key={a} value={a} disabled={!!paused[a]}>
+                      {agentLabel(a)}
                     </option>
                   ))}
                 </select>
@@ -223,8 +290,8 @@ export default function WorkspacePage() {
                     className="h-9 w-full rounded-md border border-border bg-background px-3 font-mono text-xs text-foreground focus:border-zinc-500 focus:outline-none"
                   >
                     {AGENTS.map((a) => (
-                      <option key={a} value={a}>
-                        {a}
+                      <option key={a} value={a} disabled={!!paused[a]}>
+                        {agentLabel(a)}
                       </option>
                     ))}
                   </select>
@@ -232,9 +299,83 @@ export default function WorkspacePage() {
               ) : null}
             </div>
 
+            <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+              <div className="space-y-1.5">
+                <label
+                  htmlFor="permission-profile"
+                  className="block font-mono text-[11px] uppercase tracking-wider text-muted"
+                >
+                  Agent Permissions
+                </label>
+                <select
+                  id="permission-profile"
+                  value={permissionProfile}
+                  onChange={(e) => setPermissionProfile(e.target.value as PermissionProfile)}
+                  className="h-9 w-full rounded-md border border-border bg-background px-3 font-mono text-xs text-foreground focus:border-zinc-500 focus:outline-none"
+                >
+                  <option value="read_only">Read-only (analyse, answer; no file edits)</option>
+                  <option value="workspace_edit">Edit own worktree + run tests</option>
+                </select>
+                <p className="font-mono text-[11px] text-subtle">
+                  Commits, merges and installs need approval; pushes, resets and deletions are always blocked.
+                </p>
+              </div>
+              <div className="space-y-2 pt-5">
+                {mode === "cross_review" ? (
+                  <label className="flex items-center gap-2 font-mono text-xs text-muted">
+                    <input
+                      type="checkbox"
+                      checked={reviseAfterReview}
+                      onChange={(e) => setReviseAfterReview(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-border bg-background accent-zinc-100"
+                    />
+                    Author evaluates findings, fixes valid ones, re-tests
+                  </label>
+                ) : null}
+                {mode === "cross_review" && reviseAfterReview ? (
+                  <label className="flex items-center gap-2 font-mono text-xs text-muted">
+                    Review rounds
+                    <select
+                      value={reviewRounds}
+                      onChange={(e) => setReviewRounds(Number(e.target.value))}
+                      className="rounded border border-border bg-background px-2 py-0.5 text-xs text-foreground"
+                      aria-label="Maximum revise and verify rounds"
+                    >
+                      {[1, 2, 3].map((n) => (
+                        <option key={n} value={n}>
+                          {n}
+                        </option>
+                      ))}
+                    </select>
+                  </label>
+                ) : null}
+                {permissionProfile === "workspace_edit" ? (
+                  <label className="flex items-center gap-2 font-mono text-xs text-muted">
+                    <input
+                      type="checkbox"
+                      checked={verifyTests}
+                      onChange={(e) => setVerifyTests(e.target.checked)}
+                      className="h-3.5 w-3.5 rounded border-border bg-background accent-zinc-100"
+                    />
+                    Meridian runs the affected tests afterwards (fails the run if they fail)
+                  </label>
+                ) : null}
+                <label className="flex items-center gap-2 font-mono text-xs text-muted">
+                  <input
+                    type="checkbox"
+                    checked={requireApproval}
+                    onChange={(e) => setRequireApproval(e.target.checked)}
+                    className="h-3.5 w-3.5 rounded border-border bg-background accent-zinc-100"
+                  />
+                  Require my approval before it starts
+                </label>
+              </div>
+            </div>
+
             {mode === "parallel" ||
             mode === "pipeline" ||
-            mode === "consensus" ? (
+            mode === "consensus" ||
+            mode === "collaborative" ? (
               <div className="space-y-2">
                 <span className="block font-mono text-[11px] uppercase tracking-wider text-muted">
                   Target Agents
@@ -246,6 +387,8 @@ export default function WorkspacePage() {
                       <button
                         key={agent}
                         type="button"
+                        disabled={!!paused[agent]}
+                        title={paused[agent] ? `paused: ${paused[agent]}` : undefined}
                         onClick={() => toggleTargetAgent(agent)}
                         className={`rounded border px-3 py-1.5 font-mono text-xs transition-colors ${
                           selected
@@ -253,7 +396,7 @@ export default function WorkspacePage() {
                             : "border-border bg-background text-muted hover:border-border-strong"
                         }`}
                       >
-                        {agent}
+                        {agentLabel(agent)}
                       </button>
                     );
                   })}
@@ -272,19 +415,30 @@ export default function WorkspacePage() {
                 Auto-start execution immediately
               </label>
 
-              <Button type="submit" variant="primary" loading={submitting}>
-                Dispatch Task
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button type="button" variant="secondary" loading={previewing} onClick={handlePreview}>
+                  Preview Plan
+                </Button>
+                <Button type="submit" variant="primary" loading={submitting}>
+                  Dispatch Task
+                </Button>
+              </div>
             </div>
           </form>
         </Card>
 
-        <ModePreview
-          mode={mode}
-          primaryAgent={primaryAgent}
-          reviewerAgent={reviewerAgent}
-          targetAgents={targetAgents}
-        />
+        {preview ? (
+          <PlanPreviewPanel preview={preview} onClose={() => setPreview(null)} />
+        ) : (
+          <ModePreview
+            mode={mode}
+            primaryAgent={primaryAgent}
+            reviewerAgent={reviewerAgent}
+            targetAgents={targetAgents}
+            reviseAfterReview={reviseAfterReview}
+            reviewRounds={reviewRounds}
+          />
+        )}
       </div>
     </AppShell>
   );

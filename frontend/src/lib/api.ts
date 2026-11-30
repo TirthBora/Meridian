@@ -1,21 +1,39 @@
 import type {
   AgentId,
+  AgentInstructionResponse,
+  AgentMessage,
+  AgentMessageCreateRequest,
+  AgentMessageListResponse,
+  AgentPanelListResponse,
+  AgentPanelState,
   AgentSummary,
   AnalyticsSummary,
+  ApprovalListResponse,
+  ApprovalRecord,
   CreateContextEntryRequest,
   CreateReviewRequest,
   CreateTaskRequest,
   CreateTaskResponse,
+  DiagnosticsHealth,
+  PlanPreview,
+  MemoryKind,
+  MemoryEntry,
+  GitDiffResponse,
   ExecutionDetail,
   ExecutionLogEntry,
   ExecutionMode,
   ExecutionStatus,
   ExecutionSummary,
+  FollowUpResponse,
+  GitConflictsResponse,
+  GitStatusResponse,
   HealthResponse,
+  PermissionProfile,
   ReviewDecision,
   ReviewRecord,
   SharedContextEntry,
   TaskSummary,
+  TerminalLaunchResponse,
   UpdateReviewRequest,
   WsTicketResponse,
 } from "./types";
@@ -267,4 +285,169 @@ export const meridianApi = {
       body: JSON.stringify(payload),
     });
   },
+
+  getAgentPanels(): Promise<AgentPanelListResponse> {
+    return request<AgentPanelListResponse>("/api/v1/agents/panels");
+  },
+
+  stopAgent(
+    agentId: string
+  ): Promise<{ status: string; agent_id: string; was_running: boolean }> {
+    return request<{ status: string; agent_id: string; was_running: boolean }>(
+      `/api/v1/agents/${agentId}/stop`,
+      { method: "POST" }
+    );
+  },
+
+  restartAgent(agentId: string): Promise<{ status: string; agent_id: string }> {
+    return request<{ status: string; agent_id: string }>(
+      `/api/v1/agents/${agentId}/restart`,
+      { method: "POST" }
+    );
+  },
+
+  launchAgentTerminal(agentId: string): Promise<TerminalLaunchResponse> {
+    return request<TerminalLaunchResponse>(`/api/v1/agents/${agentId}/terminal`, {
+      method: "POST",
+    });
+  },
+
+  sendAgentInstruction(
+    agentId: string,
+    instruction: string,
+    permissionProfile: PermissionProfile = "read_only",
+    resumeSession = false
+  ): Promise<AgentInstructionResponse> {
+    return request<AgentInstructionResponse>(`/api/v1/agents/${agentId}/instruction`, {
+      method: "POST",
+      body: JSON.stringify({
+        instruction,
+        permission_profile: permissionProfile,
+        resume_session: resumeSession,
+      }),
+    });
+  },
+
+  approveExecution(executionId: string, note?: string): Promise<ExecutionDetail> {
+    return request<ExecutionDetail>(`/api/v1/executions/${executionId}/approve`, {
+      method: "POST",
+      body: JSON.stringify({ note: note ?? null }),
+    });
+  },
+
+  rejectExecution(executionId: string, note?: string): Promise<ExecutionDetail> {
+    return request<ExecutionDetail>(`/api/v1/executions/${executionId}/reject`, {
+      method: "POST",
+      body: JSON.stringify({ note: note ?? null }),
+    });
+  },
+
+  followUp(
+    executionId: string,
+    agentId: AgentId,
+    instruction: string,
+    permissionProfile: PermissionProfile = "read_only"
+  ): Promise<FollowUpResponse> {
+    return request<FollowUpResponse>(`/api/v1/executions/${executionId}/follow-up`, {
+      method: "POST",
+      body: JSON.stringify({ agent_id: agentId, instruction, permission_profile: permissionProfile }),
+    });
+  },
+
+  listMessages(params?: {
+    task_id?: string;
+    execution_id?: string;
+    agent?: string;
+    message_type?: string;
+    limit?: number;
+  }): Promise<AgentMessageListResponse> {
+    const qs = buildQuery(params ?? {});
+    return request<AgentMessageListResponse>(`/api/v1/messages${qs}`);
+  },
+
+  postMessage(payload: AgentMessageCreateRequest): Promise<AgentMessage> {
+    return request<AgentMessage>("/api/v1/messages", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getGitStatus(target?: string): Promise<GitStatusResponse> {
+    const qs = buildQuery({ target });
+    return request<GitStatusResponse>(`/api/v1/git/status${qs}`);
+  },
+
+  getGitConflicts(target?: string): Promise<GitConflictsResponse> {
+    const qs = buildQuery({ target });
+    return request<GitConflictsResponse>(`/api/v1/git/conflicts${qs}`);
+  },
+
+  previewPlan(payload: CreateTaskRequest): Promise<PlanPreview> {
+    return request<PlanPreview>("/api/v1/tasks/plan", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  listMemory(params?: { q?: string; kind?: string; status?: string; limit?: number }): Promise<{
+    entries: MemoryEntry[];
+    total: number;
+  }> {
+    const qs = buildQuery(params ?? {});
+    return request<{ entries: MemoryEntry[]; total: number }>(`/api/v1/memory${qs}`);
+  },
+
+  createMemory(payload: {
+    kind: MemoryKind;
+    title: string;
+    content: string;
+    status?: "fact" | "proposal";
+    source_files?: string[];
+    tags?: string[];
+  }): Promise<MemoryEntry> {
+    return request<MemoryEntry>("/api/v1/memory", { method: "POST", body: JSON.stringify(payload) });
+  },
+
+  updateMemory(entryId: string, payload: { status?: "fact" | "proposal" | "outdated"; tags?: string[] }): Promise<MemoryEntry> {
+    return request<MemoryEntry>(`/api/v1/memory/${entryId}`, { method: "PATCH", body: JSON.stringify(payload) });
+  },
+
+  supersedeMemory(entryId: string, payload: { content: string; title?: string; status?: "fact" | "proposal" }): Promise<MemoryEntry> {
+    return request<MemoryEntry>(`/api/v1/memory/${entryId}/supersede`, {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+  },
+
+  getGitDiff(agent: AgentId, path?: string): Promise<GitDiffResponse> {
+    const qs = buildQuery({ agent, path });
+    return request<GitDiffResponse>(`/api/v1/git/diff${qs}`);
+  },
+
+  getDiagnosticsHealth(): Promise<DiagnosticsHealth> {
+    return request<DiagnosticsHealth>("/api/v1/diagnostics/health");
+  },
+
+  acquireTerminalWsTicket(): Promise<WsTicketResponse> {
+    return request<WsTicketResponse>("/api/v1/agents/ws-ticket", {
+      method: "POST",
+    });
+  },
+
+  listApprovals(params?: { status?: string; execution_id?: string }): Promise<ApprovalListResponse> {
+    const qs = buildQuery(params ?? {});
+    return request<ApprovalListResponse>(`/api/v1/approvals${qs}`);
+  },
+
+  submitApprovalDecision(
+    approvalId: string,
+    decision: { decision: "approved" | "rejected"; note?: string }
+  ): Promise<ApprovalRecord> {
+    return request<ApprovalRecord>(`/api/v1/approvals/${approvalId}/decision`, {
+      method: "POST",
+      body: JSON.stringify(decision),
+    });
+  },
 };
+
+export const api = meridianApi;

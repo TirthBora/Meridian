@@ -7,7 +7,10 @@ import { clsx } from "clsx";
 import {
   Activity,
   BarChart3,
+  BookOpen,
   Bot,
+  HeartPulse,
+  ShieldCheck,
   GitPullRequest,
   LayoutDashboard,
   MessageSquareShare,
@@ -21,7 +24,10 @@ const NAV_ITEMS = [
   { href: "/executions", label: "Executions", icon: Activity },
   { href: "/reviews", label: "Cross-Reviews", icon: GitPullRequest },
   { href: "/analytics", label: "Analytics", icon: BarChart3 },
+  { href: "/approvals", label: "Approvals", icon: ShieldCheck },
+  { href: "/memory", label: "Memory", icon: BookOpen },
   { href: "/context", label: "Context Bus", icon: MessageSquareShare },
+  { href: "/health", label: "Health", icon: HeartPulse },
 ];
 
 export function Sidebar() {
@@ -38,7 +44,7 @@ export function Sidebar() {
             MERIDIAN
           </div>
           <div className="truncate font-mono text-[10px] text-subtle">
-            v0.1.0 // ORCHESTRATOR
+            v0.2.0 // ORCHESTRATOR
           </div>
         </div>
       </div>

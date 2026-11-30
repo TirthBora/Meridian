@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useRef, useState } from "react";
 import { useParams, useRouter } from "next/navigation";
 import Link from "next/link";
 import { AppShell } from "@/components/layout/AppShell";
@@ -11,6 +11,8 @@ import { Button } from "@/components/ui/Button";
 import { LogViewer } from "@/components/ui/LogViewer";
 import { EmptyState } from "@/components/ui/EmptyState";
 import { useExecutionStream } from "@/hooks/useExecutionStream";
+import { ExecutionMessages } from "@/components/workspace/ExecutionMessages";
+import { FollowUpForm } from "@/components/workspace/FollowUpForm";
 import { ApiError, meridianApi } from "@/lib/api";
 import {
   formatCostUsd,
@@ -19,7 +21,15 @@ import {
   formatTokens,
   truncateId,
 } from "@/lib/formatters";
-import type { ExecutionDetail } from "@/lib/types";
+import type { AgentId, ExecutionDetail, StreamEvent } from "@/lib/types";
+import { TERMINAL_STATUSES } from "@/lib/types";
+
+const COST_BASIS_LABEL: Record<string, string> = {
+  subscription: "subscription (not billed per run)",
+  estimated: "API estimate",
+  unreliable: "CLI figure unreliable",
+  unavailable: "not reported",
+};
 
 export default function ExecutionDetailPage() {
   const params = useParams<{ id: string }>();
@@ -31,6 +41,20 @@ export default function ExecutionDetailPage() {
   const [error, setError] = useState<string | null>(null);
   const [actionLoading, setActionLoading] = useState<string | null>(null);
   const [actionFeedback, setActionFeedback] = useState<string | null>(null);
+  const [messagesKey, setMessagesKey] = useState(0);
+  const refreshTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
+
+  // Status / step / message frames from the live stream refresh the detail
+  // (debounced) so the page follows the run without polling.
+  const onStreamEvent = useCallback((event: StreamEvent) => {
+    if (event.type === "message") setMessagesKey((k) => k + 1);
+    if (event.type === "execution_status" || event.type === "step_update" || event.type === "message") {
+      if (refreshTimer.current) clearTimeout(refreshTimer.current);
+      refreshTimer.current = setTimeout(() => {
+        meridianApi.getExecution(executionId).then(setDetail).catch(() => undefined);
+      }, 300);
+    }
+  }, [executionId]);
 
   const {
     logs,
@@ -41,6 +65,7 @@ export default function ExecutionDetailPage() {
   } = useExecutionStream({
     executionId,
     enabled: true,
+    onEvent: onStreamEvent,
   });
 
   const loadDetail = async () => {
@@ -64,7 +89,7 @@ export default function ExecutionDetailPage() {
   }, [executionId]);
 
   const handleAction = async (
-    action: "start" | "pause" | "resume" | "cancel" | "retry"
+    action: "start" | "pause" | "resume" | "cancel" | "retry" | "approve" | "reject"
   ) => {
     if (!executionId) return;
     setActionLoading(action);
@@ -79,6 +104,10 @@ export default function ExecutionDetailPage() {
         updated = await meridianApi.resumeExecution(executionId);
       } else if (action === "cancel") {
         updated = await meridianApi.cancelExecution(executionId);
+      } else if (action === "approve") {
+        updated = await meridianApi.approveExecution(executionId);
+      } else if (action === "reject") {
+        updated = await meridianApi.rejectExecution(executionId);
       } else {
         // Retry returns a brand new execution run per API contract!
         const newRun = await meridianApi.retryExecution(executionId);
@@ -89,6 +118,9 @@ export default function ExecutionDetailPage() {
         );
         router.push(`/executions/${newRun.id}`);
         return;
+      }
+      if (action === "approve" || action === "reject") {
+        setMessagesKey((k) => k + 1);
       }
       setDetail(updated);
       setActionFeedback(`Action '${action}' executed successfully.`);
@@ -108,12 +140,17 @@ export default function ExecutionDetailPage() {
   };
 
   const status = detail?.status;
+  const isTerminal = !!status && TERMINAL_STATUSES.includes(status);
+  const waitingApproval = status === "waiting_for_approval";
   const canStart = status === "pending";
-  const canPause = status === "running";
+  const canPause = status === "running" || status === "reviewing" || status === "queued";
   const canResume = status === "paused";
-  const canCancel =
-    status === "pending" || status === "running" || status === "paused";
-  const canRetry = status === "failed" || status === "cancelled";
+  const canCancel = !!status && !isTerminal && !waitingApproval;
+  const canRetry = status === "failed" || status === "cancelled" || status === "interrupted";
+  const followUpAgents: AgentId[] = Array.from(
+    new Set((detail?.steps ?? []).filter((s) => s.status === "completed").map((s) => s.agent_id))
+  );
+  const reported = detail?.usage_summary?.reported_cost_usd ?? 0;
 
   return (
     <AppShell title={`Execution ${truncateId(executionId, 8)}`}>
@@ -152,6 +189,27 @@ export default function ExecutionDetailPage() {
 
         {/* Action Controls */}
         <div className="flex flex-wrap items-center gap-2">
+          {waitingApproval && (
+            <>
+              <Button
+                variant="primary"
+                size="sm"
+                disabled={!!actionLoading}
+                onClick={() => handleAction("approve")}
+              >
+                {actionLoading === "approve" ? "Approving..." : "Approve & Start"}
+              </Button>
+              <Button
+                variant="danger"
+                size="sm"
+                disabled={!!actionLoading}
+                onClick={() => handleAction("reject")}
+              >
+                {actionLoading === "reject" ? "Rejecting..." : "Reject"}
+              </Button>
+            </>
+          )}
+
           {canStart && (
             <Button
               variant="primary"
@@ -224,12 +282,36 @@ export default function ExecutionDetailPage() {
         </div>
       ) : null}
 
+      {detail && (detail.approval_reasons ?? []).length > 0 ? (
+        <div
+          className="rounded border border-zinc-600 bg-zinc-900/70 px-3 py-2 font-mono text-xs text-zinc-200"
+          data-testid="approval-gate"
+        >
+          <Badge variant={detail.approved ? "solid" : "outline"}>
+            {detail.approved ? "Approved" : waitingApproval ? "Approval required" : "Sensitive task"}
+          </Badge>{" "}
+          {(detail.approval_reasons ?? []).join("; ")}. Permissions: {detail.permission_profile}. Pushes, resets
+          and deletions stay blocked even when approved.
+        </div>
+      ) : detail ? (
+        <div className="font-mono text-[11px] text-subtle">Permissions: {detail.permission_profile ?? "read_only"}</div>
+      ) : null}
+
+      {detail?.parent_execution_id ? (
+        <div className="font-mono text-[11px] text-subtle">
+          Follow-up of{" "}
+          <Link className="underline" href={`/executions/${detail.parent_execution_id}`}>
+            {truncateId(detail.parent_execution_id, 8)}
+          </Link>
+        </div>
+      ) : null}
+
       {detail?.lifecycle_note ? (
-        <div className="flex items-start gap-2 rounded border border-amber-600/60 bg-amber-950/20 px-3 py-2 font-mono text-xs text-amber-200">
+        <div className="flex items-start gap-2 rounded border border-zinc-600/60 bg-zinc-950/20 px-3 py-2 font-mono text-xs text-zinc-200">
           <Badge variant="outline">Lifecycle Notice</Badge>
           <span>{detail.lifecycle_note}</span>
           {detail.active_step_ids && detail.active_step_ids.length > 0 ? (
-            <span className="text-amber-400">
+            <span className="text-zinc-400">
               ({detail.active_step_ids.length} step(s) running in background)
             </span>
           ) : null}
@@ -250,15 +332,7 @@ export default function ExecutionDetailPage() {
               Status & Mode
             </span>
             <div className="mt-2 flex items-center gap-2">
-              <StatusDot
-                status={
-                  detail.status === "completed"
-                    ? "ready"
-                    : detail.status === "failed" || detail.status === "cancelled"
-                    ? "unavailable"
-                    : "busy"
-                }
-              />
+              <StatusDot status={detail.status} />
               <span className="font-mono text-sm font-semibold capitalize text-foreground">
                 {detail.status}
               </span>
@@ -298,14 +372,22 @@ export default function ExecutionDetailPage() {
 
           <Card>
             <span className="font-mono text-[11px] uppercase tracking-wider text-muted">
-              Estimated Cost
+              API Spend (billed per run)
             </span>
             <p className="mt-2 font-mono text-lg font-semibold text-foreground">
               {formatCostUsd(detail.usage_summary?.estimated_cost_usd)}
             </p>
             {(detail.usage_summary?.cost_bases ?? []).some((b) => b !== "estimated") ? (
               <p className="mt-1 font-mono text-[11px] text-subtle" data-testid="cost-partial">
-                Partial: excludes agents whose cost is unreliable or not reported
+                Partial: {(detail.usage_summary?.cost_bases ?? [])
+                  .filter((b) => b !== "estimated")
+                  .map((b) => COST_BASIS_LABEL[b] ?? b)
+                  .join(", ")}
+              </p>
+            ) : null}
+            {reported > 0 ? (
+              <p className="mt-1 font-mono text-[11px] text-subtle">
+                CLI-reported figure (not spend): {formatCostUsd(reported)}
               </p>
             ) : null}
             <p className="mt-1 font-mono text-[11px] text-subtle">
@@ -330,6 +412,7 @@ export default function ExecutionDetailPage() {
                       #{step.step_order ?? step.step_index ?? idx + 1}
                     </span>
                     <Badge variant="outline">{step.agent_id}</Badge>
+                    {step.step_type ? <Badge variant="muted">{step.step_type}</Badge> : null}
                     <span className="font-medium text-foreground">
                       {step.name ?? `Step ${idx + 1}`}
                     </span>
@@ -352,8 +435,16 @@ export default function ExecutionDetailPage() {
                     Tokens: in {formatTokens(step.input_tokens)} / out{" "}
                     {formatTokens(step.output_tokens)}
                   </div>
-                  <div>Cost: {formatCostUsd(step.estimated_cost_usd)}</div>
+                  <div>
+                    Cost: {step.cost_basis ? COST_BASIS_LABEL[step.cost_basis] ?? step.cost_basis : "-"}
+                    {step.cost_basis === "estimated" ? ` ${formatCostUsd(step.estimated_cost_usd)}` : ""}
+                  </div>
                   <div>Duration: {formatDurationMs(step.duration_ms)}</div>
+                  <div>PID: {step.pid ?? "-"}</div>
+                  <div>Model: {step.model ?? "not reported"}</div>
+                  <div title={step.session_id ?? undefined}>
+                    CLI session: {step.session_id ? truncateId(step.session_id, 8) : "-"}
+                  </div>
                 </div>
 
                 {step.output_summary ? (
@@ -414,6 +505,12 @@ export default function ExecutionDetailPage() {
         <LogViewer logs={logs} />
       </section>
 
+      {detail ? (
+        <ExecutionMessages executionId={detail.id} taskId={detail.task_id} refreshKey={messagesKey} />
+      ) : null}
+
+      {detail && isTerminal ? <FollowUpForm executionId={detail.id} agents={followUpAgents} /> : null}
+
       {/* Associated Cross-Reviews */}
       {detail?.reviews && detail.reviews.length > 0 ? (
         <section className="space-y-3">
@@ -442,11 +539,17 @@ export default function ExecutionDetailPage() {
                         key={i}
                         className="rounded border border-border bg-background px-2 py-1 text-muted"
                       >
-                        <Badge variant="outline" className="mr-2">
+                        <Badge variant={f.severity === "critical" || f.severity === "high" ? "danger" : "outline"} className="mr-2">
                           {f.severity}
                         </Badge>
+                        {f.resolution && f.resolution !== "open" ? (
+                          <Badge variant="muted" className="mr-2">{f.resolution}</Badge>
+                        ) : null}
                         {f.file ? `${f.file}:${f.line ?? 1} — ` : ""}
                         {f.message}
+                        {f.impact ? <div className="mt-1 text-[11px]">Impact: {f.impact}</div> : null}
+                        {f.recommendation ? <div className="text-[11px]">Recommendation: {f.recommendation}</div> : null}
+                        {f.resolution_note ? <div className="text-[11px]">Note: {f.resolution_note}</div> : null}
                       </div>
                     ))}
                   </div>

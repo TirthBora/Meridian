@@ -96,11 +96,15 @@ export default function ExecutionsPage() {
           >
             <option value="all">All statuses</option>
             <option value="pending">Pending</option>
+            <option value="waiting_for_approval">Waiting for approval</option>
+            <option value="queued">Queued</option>
             <option value="running">Running</option>
+            <option value="reviewing">Reviewing</option>
             <option value="paused">Paused</option>
             <option value="completed">Completed</option>
             <option value="failed">Failed</option>
             <option value="cancelled">Cancelled</option>
+            <option value="interrupted">Interrupted</option>
           </select>
         </div>
 
@@ -125,6 +129,7 @@ export default function ExecutionsPage() {
             <option value="pipeline">Pipeline</option>
             <option value="cross_review">Cross-Review</option>
             <option value="consensus">Consensus</option>
+            <option value="collaborative">Collaborative</option>
           </select>
         </div>
 
@@ -183,7 +188,7 @@ export default function ExecutionsPage() {
                       variant={
                         exec.status === "completed"
                           ? "solid"
-                          : exec.status === "failed" || exec.status === "cancelled"
+                          : exec.status === "failed" || exec.status === "cancelled" || exec.status === "interrupted"
                           ? "muted"
                           : "outline"
                       }

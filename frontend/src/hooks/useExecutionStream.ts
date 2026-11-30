@@ -87,7 +87,12 @@ export function useExecutionStream({
         const parsed = JSON.parse(raw) as StreamEvent;
         if (parsed.type === "execution_status") {
           const status = (parsed.payload as { status?: unknown }).status;
-          if (status === "completed" || status === "failed" || status === "cancelled") {
+          if (
+            status === "completed" ||
+            status === "failed" ||
+            status === "cancelled" ||
+            status === "interrupted"
+          ) {
             finished = true;
           }
         }
@@ -128,7 +133,7 @@ export function useExecutionStream({
       const sseUrl = `${getApiBaseUrl()}/api/v1/executions/${executionId}/stream${afterSeqQuery}`;
       sse = new EventSource(sseUrl);
       // The backend emits named SSE events; onmessage only sees unnamed ones.
-      for (const type of ["log", "step_update", "execution_status", "heartbeat"]) {
+      for (const type of ["log", "step_update", "execution_status", "message", "heartbeat"]) {
         sse.addEventListener(type, (event) => {
           if (disposed) return;
           handleStreamEvent((event as MessageEvent).data);

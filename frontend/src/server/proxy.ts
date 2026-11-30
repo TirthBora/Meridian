@@ -35,10 +35,16 @@ const ALLOWED_PATH_PREFIXES = [
   "api/v1/reviews",
   "api/v1/analytics",
   "api/v1/context",
+  "api/v1/approvals",
+  "api/v1/messages",
+  "api/v1/git",
+  "api/v1/diagnostics",
+  "api/v1/memory",
 ];
 const ALLOWED_METHODS = new Set(["GET", "POST", "PATCH"]);
 const STRIPPED_QUERY_KEYS = new Set(["token", "access_token", "ticket"]);
-const TICKET_PATH = /^api\/v1\/executions\/[A-Za-z0-9-]{1,64}\/ws-ticket$/;
+const TICKET_PATH =
+  /^(api\/v1\/executions\/[A-Za-z0-9-]{1,64}\/ws-ticket|api\/v1\/agents\/ws-ticket)$/;
 const SEGMENT = /^[A-Za-z0-9._~-]+$/;
 
 function dashboardOrigins(): Set<string> {
@@ -140,7 +146,12 @@ export async function handleProxyRequest(
     return deny(403, "Forbidden: resolved target left the backend origin.");
   }
 
-  const headers: Record<string, string> = { Authorization: `Bearer ${token}` };
+  // The CSRF check above guarantees mutating requests came from the dashboard;
+  // the backend records this label as the deciding actor (e.g. approvals).
+  const headers: Record<string, string> = {
+    Authorization: `Bearer ${token}`,
+    [CLIENT_HEADER]: CLIENT_HEADER_VALUE,
+  };
   const contentType = request.headers.get("content-type");
   if (contentType) headers["Content-Type"] = contentType;
   const accept = request.headers.get("accept");

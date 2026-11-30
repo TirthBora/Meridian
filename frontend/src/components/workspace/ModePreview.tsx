@@ -8,6 +8,10 @@ export interface ModePreviewProps {
   primaryAgent: AgentId;
   reviewerAgent: AgentId;
   targetAgents: AgentId[];
+  /** Cross-review only: the author revises after the review. */
+  reviseAfterReview?: boolean;
+  /** Cross-review with revision: bounded revise/verify rounds. */
+  reviewRounds?: number;
 }
 
 interface PreviewStep {
@@ -22,11 +26,14 @@ export function buildModeSteps({
   primaryAgent,
   reviewerAgent,
   targetAgents,
+  reviseAfterReview = false,
+  reviewRounds = 1,
 }: ModePreviewProps): PreviewStep[] {
   const targets = targetAgents.length > 0 ? targetAgents : [primaryAgent];
 
   switch (mode) {
     case "single":
+    case "individual":
       return [
         {
           index: 1,
@@ -52,8 +59,17 @@ export function buildModeSteps({
             ? "Initial implementation stage"
             : `Receives output from Stage ${i}`,
       }));
-    case "cross_review":
+    case "auto":
       return [
+        {
+          index: 1,
+          label: "Analysis",
+          agent: primaryAgent,
+          detail: "Meridian picks mode and agents by role; use Preview Plan to see the exact steps",
+        },
+      ];
+    case "cross_review": {
+      const steps: PreviewStep[] = [
         {
           index: 1,
           label: "Primary Implementation",
@@ -67,6 +83,24 @@ export function buildModeSteps({
           detail: "Verifies invariants & findings (author != reviewer)",
         },
       ];
+      if (reviseAfterReview) {
+        for (let r = 1; r <= Math.min(Math.max(reviewRounds, 1), 3); r += 1) {
+          steps.push({
+            index: steps.length + 1,
+            label: `Revision ${r}`,
+            agent: primaryAgent,
+            detail: "Author accepts/rejects each finding and fixes the valid ones",
+          });
+          steps.push({
+            index: steps.length + 1,
+            label: `Verification ${r}`,
+            agent: reviewerAgent,
+            detail: "Reviewer verifies the revision; an approval ends the loop early",
+          });
+        }
+      }
+      return steps;
+    }
     case "consensus":
       return [
         ...targets.map((agent, i) => ({
@@ -80,6 +114,36 @@ export function buildModeSteps({
           label: "Consensus Synthesis",
           agent: primaryAgent,
           detail: "Aggregates and reconciles agent proposals",
+        },
+      ];
+    case "collaborative":
+      return [
+        {
+          index: 1,
+          label: "Architecture & Planning",
+          agent: primaryAgent,
+          detail: "Defines subtasks and coordinates engineering workflow",
+        },
+        {
+          index: 2,
+          label: "Research & Subtask Execution",
+          agent: reviewerAgent,
+          detail: "Researches, validates, and implements assigned subtask",
+        },
+        {
+          index: 3,
+          label: "Integration & Verification",
+          agent: primaryAgent,
+          detail: "Integrates subtask results and verifies full system",
+        },
+      ];
+    default:
+      return [
+        {
+          index: 1,
+          label: "Execute Task",
+          agent: primaryAgent,
+          detail: "Single-agent isolated execution",
         },
       ];
   }

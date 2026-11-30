@@ -4,6 +4,7 @@ import React, { useEffect, useState } from "react";
 import { AppShell } from "@/components/layout/AppShell";
 import { Card, CardHeader, CardTitle } from "@/components/ui/Card";
 import { Badge } from "@/components/ui/Badge";
+import { GitSafetyPanel } from "@/components/workspace/GitSafetyPanel";
 import { StatusDot } from "@/components/ui/StatusDot";
 import { Button } from "@/components/ui/Button";
 import { EmptyState } from "@/components/ui/EmptyState";
@@ -116,9 +117,15 @@ export default function AgentsPage() {
                       <p className="mt-0.5 text-xs text-muted">{agent.role}</p>
                     </div>
                     <Badge variant={agent.available ? "solid" : "muted"}>
-                      {agent.health}
+                      {agent.paused ? `paused: ${agent.paused_reason}` : agent.health}
                     </Badge>
                   </div>
+                  {agent.paused ? (
+                    <p className="mt-2 rounded border border-zinc-700/50 bg-zinc-950/20 px-2 py-1 font-mono text-[11px] text-zinc-200">
+                      Not dispatched to and not deep-probed. Configuration and worktree are preserved;
+                      reactivate by restarting the backend with MERIDIAN_PAUSED_AGENTS=[].
+                    </p>
+                  ) : null}
 
                   <div className="mt-4 space-y-3 font-mono text-[11px]">
                     <div>
@@ -201,8 +208,12 @@ export default function AgentsPage() {
                   <Button
                     variant="secondary"
                     className="flex-1"
-                    disabled={isQuickProbing || isDeepProbing}
-                    title="Runs a short real prompt on this agent; consumes tokens"
+                    disabled={isQuickProbing || isDeepProbing || !!agent.paused}
+                    title={
+                      agent.paused
+                        ? "Disabled while the agent is paused"
+                        : "Runs a short real prompt on this agent; consumes tokens"
+                    }
                     onClick={() => {
                       if (confirmDeep !== agent.id) {
                         setConfirmDeep(agent.id);
@@ -224,6 +235,7 @@ export default function AgentsPage() {
           })}
         </div>
       )}
+      <GitSafetyPanel />
     </AppShell>
   );
 }

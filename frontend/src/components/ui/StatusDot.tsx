@@ -16,6 +16,12 @@ export type StatusTone =
   | "rejected"
   | "cancelled"
   | "skipped"
+  | "queued"
+  | "reviewing"
+  | "waiting_for_approval"
+  | "interrupted"
+  | "idle"
+  | "error"
   | "neutral";
 
 const TONE_CLASSES: Record<StatusTone, string> = {
@@ -33,6 +39,12 @@ const TONE_CLASSES: Record<StatusTone, string> = {
   rejected: "bg-zinc-600 ring-1 ring-zinc-300",
   cancelled: "bg-zinc-600",
   skipped: "bg-zinc-700",
+  queued: "bg-zinc-400 animate-pulse",
+  reviewing: "bg-zinc-200 animate-pulse",
+  waiting_for_approval: "bg-zinc-200 ring-2 ring-zinc-400",
+  interrupted: "bg-zinc-600 ring-1 ring-zinc-400",
+  idle: "bg-zinc-300",
+  error: "bg-zinc-600 ring-1 ring-zinc-300",
   neutral: "bg-zinc-500",
 };
 
