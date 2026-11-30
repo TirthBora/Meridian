@@ -195,3 +195,129 @@ A pre-push Git hook (`scripts/secret-scan.mjs`) scans every commit being pushed
 and all tracked files for GitHub tokens, AWS keys, OpenAI/Anthropic/Google keys,
 private keys, credential URLs and hard-coded secret assignments, and blocks
 `.env`/key files. Pushes are aborted on any finding.
+
+## 7. Phase 4 hardening (security, stability, release readiness)
+
+### 7.1 Approval gate (`orchestration/approvals.py`, table `approvals`)
+
+- Sensitive **workspace-edit** work is classified before it can run: git
+  commit/merge/push/rebase/reset, file deletion, destructive modification,
+  database migration, authentication/credential changes, security
+  configuration, production configuration, dependency installation, and
+  paths outside the assigned worktree. `require_approval` forces a gate for
+  any profile. Read-only work cannot mutate anything (see 7.2), so it is not
+  gated by content.
+- A gated execution is `waiting_for_approval` and has a **persistent**
+  approval row (task id, execution id, reasons, risk, requester, created,
+  expires). Rows are never deleted; the decision (approved / rejected /
+  expired / superseded, decided_by, decided_at, note) is written once and is
+  final. This table is the approval audit history and survives restarts;
+  recovery leaves waiting runs waiting (they were never running).
+- **One decision path.** `POST /executions/{id}/approve|reject` and
+  `POST /approvals/{id}/decision` both call `ExecutionScheduler.decide`; the
+  run's status change is a compare-and-set, so two concurrent decisions
+  cannot both win.
+- **No self-approval.** Only a human actor (`user:dashboard` / `user:api`,
+  derived from the authenticated request; the BFF labels dashboard calls)
+  can decide. Agents and the orchestrator (`claude`, `gemini`,
+  `antigravity`, `meridian`) are refused with 403, and a request is never
+  decidable by its requester. Agents do not hold the API token: the child
+  environment drops `MERIDIAN_*` and every `*TOKEN*` variable, and
+  `~/.meridian/auth/**` is a denied read in every step.
+- **Expiry.** Pending requests expire after `approval_ttl_hours` (24 h). An
+  expired request cannot be approved; its execution is cancelled without
+  running.
+- **No bypass routes.** `start` refuses waiting runs; `retry` re-classifies
+  from stored inputs (including `require_approval`, which Phase 3 lost);
+  `follow-up` and direct agent instructions (`POST /agents/{id}/instruction`,
+  previously an ungated side channel that ran the CLI directly) are ordinary
+  scheduled tasks that go through the same classifier. Client `metadata`
+  cannot set Meridian's internal `_meridian` flags (for example a resume
+  session id).
+
+### 7.2 CLI permission boundary (`adapters/claude_code.py`)
+
+| Profile | Permission mode | Always denied | Additionally |
+|---|---|---|---|
+| read_only (default) | `dontAsk` (anything not explicitly allowed is refused without a prompt); allowed: Read, Grep, Glob, read-only git | destructive git, `rm`/`del`/`Remove-Item`/`Move-Item`, network fetchers, credential reads (Read tool and shell readers) | `Edit`, `Write`, `MultiEdit`, `NotebookEdit` denied; commit/merge/install/alembic denied |
+| workspace_edit | `acceptEdits` | same | tests and inspection commands allowed; commit/merge/install/alembic allowed **only after approval** |
+
+All rules travel in ONE `--settings` JSON argument (`{"permissions":{"allow":[...],"deny":[...]}}`).
+The `--allowedTools`/`--disallowedTools` flags were abandoned: they split their values on spaces, so
+`Bash(rm *)` silently became two junk tokens, and a real acceptEdits session deleted a file despite the
+"deny" (Phase 4 review finding #1, reproduced and then verified fixed with a 13-case real-CLI matrix:
+rm, chained rm, Remove-Item, git commit, Read/cat of `.env`, read-only writes via python/redirect/Write,
+allowed edits, allowed pytest). Shell rules are emitted as `Tool(cmd)` and `Tool(cmd *)`.
+
+Credential reads denied in every step: `~/.claude-pro/.credentials.json`,
+`~/.claude/.credentials.json`, `~/.meridian/auth/**`, `~/.config/litellm/**`,
+`~/.config/gcloud/**`, `~/.ssh/**`, `~/.git-credentials`, `**/.env*`.
+Every shell rule is emitted for both `Bash` and `PowerShell`, and shell readers (`cat`, `type`,
+`Get-Content`, ...) are denied on secret-looking paths. The prompt is always the last argv element. A
+`--resume` session id must match `[A-Za-z0-9][A-Za-z0-9-]{7,63}`; anything else
+(a flag, a path) is refused before a process is started.
+
+Residual risk (KI-005): agents run as the same OS user. The deny rules are
+enforced by Claude Code itself; a CLI bug or an allowed command with side
+effects could still reach files outside the worktree. The workspace guard
+(7.4) detects changes to files that were already dirty.
+
+### 7.3 Process and terminal launching
+
+- Direct instructions no longer call the adapter from the process manager;
+  every CLI run is a scheduler step (PID and session persisted, timeout,
+  tree kill on cancel, crash isolation, history).
+- Resource bounds: `max_concurrent_executions` (3) run at once; at most
+  `max_active_executions` (20) may be queued or running, beyond that start
+  returns 429 and nothing is spawned; one run per agent worktree (lock);
+  mutating API requests are limited to `rate_limit_per_minute` (240) per
+  client.
+- `scripts/launch-agent-terminal.ps1` was rewritten. It had hard-coded a
+  proxy auth token literal, personal e-mail addresses and an
+  `-InitialCommand` that was interpolated into a generated script, and it
+  auto-started an external LiteLLM script. Now it takes only a validated
+  agent id and worktree path (fixed argv, no shell string), isolates the
+  environment per profile (Claude Pro: `CLAUDE_CONFIG_DIR=~/.claude-pro`,
+  every `ANTHROPIC_*` removed; Gemini: routing re-read from the user's
+  persistent environment, never printed), refuses Antigravity, never starts
+  a CLI and never starts or configures LiteLLM. The backend resolves the
+  script from this repository (no hard-coded user paths) and refuses paused
+  agents (409).
+- Panel account labels come from `MERIDIAN_*_ACCOUNT_LABEL`; no personal
+  identifiers are in the code.
+
+### 7.4 Workspace guard
+
+For workspace-edit steps Meridian snapshots `git status` plus content hashes
+of the agent's worktree before and after the step. Changed files are posted
+as an `integration_result` message (nothing is committed or merged); if a
+file that already had uncommitted changes was modified, an `escalation`
+message and a warning log ask the user to inspect it before committing.
+
+### 7.5 Dashboard headers
+
+Every dashboard response carries a Content-Security-Policy (`default-src
+'self'`; `connect-src` limited to this origin and the backend's loopback
+WebSocket origin; `object-src 'none'`; `frame-ancestors 'none'`;
+`form-action 'self'`), `X-Frame-Options: DENY`, `X-Content-Type-Options:
+nosniff`, `Referrer-Policy: no-referrer`, a restrictive Permissions-Policy
+and COOP `same-origin`; `X-Powered-By` is removed. Next.js hydration needs
+`'unsafe-inline'` scripts (no nonce support in this version); there is no
+`dangerouslySetInnerHTML` and no browser storage of tokens or tickets. The
+BFF now also allows `messages`, `git`, `diagnostics` and `memory` (Phase 3
+dashboard calls to messages and git were being refused with 403).
+
+### 7.6 Logs, diagnostics, backups
+
+- `~/.meridian/logs/meridian.jsonl`: one JSON object per line (ts, level,
+  logger, category, message, task/execution/step/agent ids, pid, session
+  id, error), redacted by a logging filter before writing, rotating at 5 MB
+  times 5.
+- `GET /api/v1/diagnostics/health` checks every component without invoking
+  an agent; `GET /api/v1/diagnostics/export` returns a redacted bundle
+  (secrets redacted, home directory replaced by `~`).
+- Backups (`python -m meridian.ops.backup`) contain the database and a
+  manifest only. The API token, CLI profiles and credential stores are
+  never copied. Restore needs `--approve`, a verified backup (checksum,
+  integrity and foreign-key checks) and a stopped backend, and it takes a
+  `pre-restore` backup first.

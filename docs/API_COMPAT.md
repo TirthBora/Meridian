@@ -61,3 +61,9 @@ on every endpoint and stream frame.
 3. SSE (`/stream`) is bearer-protected, so it is only usable through the server route.
 4. `ReviewRecord.step_id: string | null` (API-01) and `lifecycle_note` /
    `active_step_ids` (ORC-01) as described above.
+
+## 0.2.0 compatibility notes
+- Review finding `severity` is normalised to the five-level scale; old inputs are accepted.
+- `POST /agents/{id}/instruction` response changed (task/execution ids instead of the CLI output); the dashboard reads the run from the execution page.
+- `POST /messages` rejects `sender` other than `user` (422).
+- Approval records add `reasons, risk, requested_by, decided_by, decided_at, expires_at, task_id`; `requested_by_agent` and `resolved_at` are kept.

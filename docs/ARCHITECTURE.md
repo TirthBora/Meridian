@@ -135,3 +135,11 @@ meridian/
   `APPROVED` / `CHANGES_REQUESTED` / `REJECTED`; otherwise it stays `pending`.
 - **Context**: shared-context entries for an execution, and clipped outputs of
   dependency steps, are included in later prompts (token-bounded).
+
+## 5. Phase 4–6 architecture (0.2.0)
+
+- **Request path:** dashboard → BFF (token server-side, CSRF header, path allow-list) → FastAPI (TrustedHost → rate limit → RequestGuard → CORS → bearer auth) → routes → `ExecutionScheduler`.
+- **Task creation:** `analyzer.analyze` (auto mode) → `decomposer.plan` (step graph, bounded review rounds) → `approvals.approval_reasons` → persistent approval row when gated.
+- **Execution:** the scheduler runs ready steps concurrently under per-agent locks and a global slot semaphore; each step gets a budgeted prompt (`prompts.build_step_prompt`: findings, memory, files, messages-as-data, prior output) and CLI flags from `claude_code.permission_args` (`--settings` JSON). Workspace-edit steps are bracketed by `workspace_guard` snapshots; reviews feed `_reviews`/`_finding_refs` for loop control and resolution tracking; completed runs may be verified by `verification.run_checks`; plans, reviews and decisions produce memory proposals.
+- **Single decision path** for approvals: `ExecutionScheduler.decide` (compare-and-set on run status and request status).
+- **Operations:** `scripts/meridian.ps1` + `meridian.ops.doctor` / `meridian.ops.backup`; `meridian.logging_setup` (JSONL, redacted, rotating); `/api/v1/diagnostics/*`.

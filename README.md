@@ -3,188 +3,135 @@
 **Unified Intelligence Infrastructure**
 *Multiple Minds. One Intelligence.*
 
-> **Status: pre-alpha / planning.** Nothing below is implemented yet unless it
-> is explicitly marked **Implemented**. Everything else describes the planned
-> design and may change as architecture decisions are recorded in
-> [`docs/DECISIONS.md`](docs/DECISIONS.md).
+Meridian is a local workstation platform that coordinates independently
+authenticated **real agent CLIs** as one engineering team. A task goes in; it is
+analysed, routed by role, executed in isolated git worktrees, cross-reviewed by
+a different agent, verified, and every step (plans, messages, findings, diffs,
+tests, approvals, decisions) is visible on a live dashboard. Meridian never calls
+model APIs directly and never merges, commits or pushes on its own.
 
----
+Version **0.2.0** (see [`CHANGELOG.md`](CHANGELOG.md)). Verified on Windows 11,
+Python 3.13, Node.js 22, Claude Code 2.1.332.
 
-## 1. Vision
+## 1. Agents
 
-Meridian is a collaborative multi-agent AI orchestration platform. Instead of
-treating AI coding assistants as isolated chat windows, Meridian coordinates
-several independent agent CLIs as a single engineering team:
+| Agent id | CLI / profile | Provider | Role |
+|---|---|---|---|
+| `claude` | Claude Code as `cpro`, `CLAUDE_CONFIG_DIR=~/.claude-pro` | Anthropic (Claude Pro subscription) | Architecture, backend, integration, main implementation, final synthesis |
+| `gemini` | Claude Code as `claude`, default `~/.claude`, routed through a local LiteLLM proxy | Vertex AI (Gemini) | Research, security analysis, independent review, debugging, performance, validation |
+| `antigravity` | `agy` | Antigravity | **Paused** (quota unavailable); adapter, worktree and panel preserved, never invoked until you reactivate it |
 
-- a **task** goes in,
-- it is **decomposed** and **routed** to the agent best suited for each part,
-- agents **execute concurrently** in isolated workspaces,
-- their outputs are **cross-reviewed** by a different agent,
-- results are **integrated**, and every step is visible on a live dashboard
-  with accurate usage accounting.
+Each agent id is bound to exactly one CLI profile and provider; routing chooses
+an agent, it can never change the account or provider behind it. The child
+environment of every agent is built from an allow-list, so Claude Pro never
+inherits the proxy settings and the Gemini-backed agent never sees the Claude
+Pro profile.
 
-The goal is a real orchestration platform, not a set of disconnected CLI
-wrappers.
+## 2. Features
 
-## 2. Three-Agent Architecture
+- **Execution modes:** Individual, Parallel, Cross-Review (implement → review →
+  revise → reviewer verifies, at most 3 rounds, escalation if unresolved),
+  Collaborative (lead plans and assigns file ownership → agents execute
+  subtasks → lead integrates), Consensus (independent answers; agreements,
+  disagreements and risks kept visible), Pipeline, and **Auto** (Meridian
+  analyses the task and picks the mode and agents, recording why).
+- **Plan preview** before anything runs; **approval gate** for sensitive work
+  (commits, merges, pushes, deletions, migrations, auth/security/production
+  config, dependency changes, paths outside the worktree): persistent, expiring,
+  audited, never self-approvable.
+- **Permission profiles** enforced by the CLI: read-only (default) and
+  workspace-edit; destructive commands and credential reads always denied.
+- **Structured agent messages** (assignment, plan, finding, question, response,
+  review, decision, test result, integration result, escalation), threaded.
+- **Project memory:** searchable facts vs proposals, versioned, flagged when the
+  source files changed since it was written.
+- **Verification:** Meridian itself runs the tests affected by an agent's
+  changes; a failing check fails the run.
+- **Process reliability:** PID tracking, Job-Object tree kill, timeouts,
+  bounded concurrency, crash isolation, duplicate-start protection, restart
+  recovery (runs marked interrupted, never silently re-run), native CLI session
+  resume for follow-ups.
+- **Git safety:** worktree/branch checks, merge-conflict preview, diff preview,
+  detection of agent changes to files you had already modified.
+- **Honest usage:** Claude Pro is a subscription (no invented per-token cost);
+  Claude Code's dollar figure for Gemini is not trusted; tokens, cache tokens,
+  requests, duration and retries are reported; missing data is marked.
+- **Operations:** one launcher, doctor checks, unified health view, structured
+  redacted logs, diagnostic export, verified backup/restore.
 
-| Agent | Role | Primary responsibilities |
-|---|---|---|
-| **Claude** (Claude Code CLI) | Backend & orchestration | FastAPI service, orchestration engine, scheduler, task routing, CLI adapters, MCP server, database, integration |
-| **Gemini** (Gemini CLI) | Research, security & validation | Architecture research, security review, CLI compatibility, API and code review, tests, performance, token optimization, technical docs |
-| **Antigravity** | Frontend & dashboard | Next.js app, monochrome design system, dashboard, workspace, agent management, execution monitoring, reviews UI, analytics, frontend tests |
-
-Rules that hold across all agents:
-
-- Each agent works only on its own branch, in its own Git worktree.
-- No agent approves its own work; every merge needs an independent review.
-- Agents communicate through shared records in `docs/` and, once built,
-  through Meridian's own orchestration layer.
-
-```
-                ┌──────────────────────────────┐
-                │      Dashboard (Next.js)      │
-                └──────────────┬───────────────┘
-                               │ REST + WebSocket/SSE
-                ┌──────────────▼───────────────┐
-                │   Meridian API (FastAPI)      │
-                │  ┌────────┐ ┌──────────────┐  │
-                │  │Planner │ │  Scheduler   │  │
-                │  └───┬────┘ └──────┬───────┘  │
-                │      │   Router    │          │
-                │  ┌───▼─────────────▼───────┐  │
-                │  │      CLI Adapters        │  │
-                │  └──┬─────────┬─────────┬──┘  │
-                └─────┼─────────┼─────────┼─────┘
-                      ▼         ▼         ▼
-                  Claude     Gemini   Antigravity
-                   CLI        CLI       agent
-              (isolated env + worktree per agent)
-```
-
-## 3. Planned Technologies
-
-| Layer | Planned choice |
-|---|---|
-| Backend API | Python 3.11+, FastAPI, Pydantic |
-| Orchestration | asyncio-based scheduler, subprocess-managed CLI adapters |
-| Agent protocol | Model Context Protocol (MCP) server exposing Meridian tools |
-| Persistence | SQLite for local development (SQLAlchemy); PostgreSQL optional later |
-| Live updates | WebSocket / Server-Sent Events |
-| Frontend | Next.js (App Router), TypeScript, monochrome design system |
-| Testing | pytest (backend), Playwright / Vitest (frontend) |
-| CI | GitHub Actions |
-
-Final choices are recorded in `docs/DECISIONS.md`.
-
-## 4. Execution Modes (planned)
-
-- **Single** — one task is sent to one chosen agent.
-- **Parallel** — independent subtasks run on several agents at the same time.
-- **Pipeline** — output of one agent feeds the next (e.g. implement → review → test).
-- **Cross-review** — one agent produces work and a *different* agent reviews it
-  before it can be accepted.
-- **Consensus** — several agents answer the same prompt; results are compared.
-
-Every mode supports start, pause, cancel and retry, with live logs and status.
-
-## 5. Repository Structure (planned)
+## 3. Architecture
 
 ```
-meridian/
-├── backend/            # FastAPI app, orchestration engine, adapters, MCP server
-│   ├── meridian/
-│   └── tests/
-├── frontend/           # Next.js dashboard
-├── docs/
-│   ├── AGENT_PROTOCOL.md
-│   ├── ARCHITECTURE.md
-│   ├── API_CONTRACTS.md
-│   ├── DATABASE_SCHEMA.md
-│   ├── EXECUTION_PLAN.md
-│   ├── INTEGRATION_STATUS.md
-│   ├── DECISIONS.md
-│   ├── KNOWN_ISSUES.md
-│   ├── SECURITY.md
-│   ├── TEST_STRATEGY.md
-│   ├── COMMIT_TRACKER.md
-│   └── agents/         # per-agent contribution records
-└── README.md
+ Browser ──► Next.js dashboard + BFF (127.0.0.1:3000; holds no token in the browser)
+                │ REST (server-side bearer token)        ▲ WebSocket (single-use ticket)
+                ▼                                        │
+         FastAPI backend (127.0.0.1:8000) ── SQLite (WAL) in ~/.meridian
+          analyzer → decomposer → scheduler → adapters ─┬─► cpro   (worktree claude-backend-orchestration)
+          approvals · messages · memory · verification  ├─► claude ─► LiteLLM :4000 ─► Vertex AI
+                                                         └─► agy    (paused)
 ```
 
-### Branches
+Details: [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
+[`docs/API_CONTRACTS.md`](docs/API_CONTRACTS.md),
+[`docs/DATABASE_SCHEMA.md`](docs/DATABASE_SCHEMA.md),
+[`docs/SECURITY.md`](docs/SECURITY.md).
 
-| Branch | Purpose |
-|---|---|
-| `main` | Stable, verified releases only |
-| `develop` | Integration branch |
-| `agent/claude-backend-orchestration` | Claude's workstream |
-| `agent/gemini-research-security-validation` | Gemini's workstream |
-| `agent/antigravity-frontend-dashboard` | Antigravity's workstream |
+## 4. Requirements
 
-## 6. Installation & Setup
+Git; Python 3.11+; Node.js 18+ and pnpm (or npm); Claude Code
+(`npm i -g @anthropic-ai/claude-code`) with a logged-in `~/.claude-pro`
+profile for `cpro` and a `~/.claude` profile routed through LiteLLM
+(`ANTHROPIC_BASE_URL` in your user environment); LiteLLM with your own config.
+Meridian never logs in, switches accounts, or edits CLI/LiteLLM configuration.
 
-Verified on Windows 11 with Python 3.13 and Node.js 22 (integration branch).
-Prerequisites: Git, Python 3.11+, Node.js 20+, pnpm, and the agent CLIs
-(`cpro`, `claude` with its LiteLLM routing, `agy`), each already authenticated.
+## 5. Installation
 
-```bash
-# backend (creates ~/.meridian, migrates the DB, creates the owner-only API token)
-cd backend
-python -m venv .venv && .venv/Scripts/python -m pip install -e ".[dev]"
-.venv/Scripts/python -m uvicorn meridian.main:app --host 127.0.0.1 --port 8000
-
-# dashboard (reads the token server-side; binds to 127.0.0.1:3000)
-cd frontend
-pnpm install --frozen-lockfile
-pnpm build && pnpm start
+```powershell
+git clone https://github.com/TirthBora/Meridian.git meridian; cd meridian
+cd backend;  python -m venv .venv; .venv\Scripts\python -m pip install -e ".[dev]"; cd ..
+cd frontend; pnpm install --frozen-lockfile; cd ..
+scripts\meridian.ps1 doctor        # explains anything missing; changes nothing
 ```
 
-Tests: `cd backend && .venv/Scripts/python -m pytest` and
-`cd frontend && pnpm typecheck && pnpm test`. Starting tasks from the dashboard
-runs the real agents (and spends tokens); for a no-cost end-to-end run use
-`backend/tests/fakes/serve_fake_backend.py` with `frontend/scripts/e2e-local-check.mjs`.
-Security model: `docs/SECURITY.md`.
+## 6. Start, stop, status
 
-## 7. Roadmap
+```powershell
+scripts\meridian.ps1 start             # LiteLLM (if down) -> backend -> dashboard, health-checked, opens the browser
+scripts\meridian.ps1 start -ApproveMigrations   # once, when the doctor says the database is behind (backup taken first)
+scripts\meridian.ps1 status
+scripts\meridian.ps1 stop              # stops only what the launcher started
+```
 
-1. **Foundation**: repository, README, branches, worktrees *(in progress)*
-2. **Discovery**: inspect installed CLI versions and execution capabilities
-3. **Contracts**: agree architecture, API contracts and DB schema in `docs/`
-4. **Core backend**: FastAPI skeleton, DB models, task lifecycle
-5. **Adapters**: Claude, Gemini and Antigravity CLI adapters with streaming
-6. **Orchestration**: decomposition, routing, scheduler, concurrency
-7. **MCP server**: expose Meridian tools to agents
-8. **Dashboard**: live agent status, execution controls, logs, reviews, analytics
-9. **Cross-review & integration tests**
-10. **Usage accounting** and token optimization
-11. **V1 acceptance** and merge to `main`
+Nothing already running is started twice; a service that fails to become
+healthy is reported, never restarted in a loop.
 
-## 8. Security & Isolation Principles
+## 7. Configuration
 
-- **No secrets in the repo.** Credentials are never committed, logged or
-  written into source, scripts or docs.
-- **Use existing CLI auth.** Meridian calls each CLI under the user's own
-  existing authentication; it doesn't store or proxy passwords.
-- **Dedicated config.** Meridian's runtime config lives in `~/.meridian/`.
-  It does not modify Claude Code, Gemini CLI or Antigravity settings, global
-  environment variables, or Git config.
-- **Process isolation.** Each agent runs in its own subprocess with an explicit,
-  minimal environment and its own working directory (Git worktree).
-- **Project independence.** Meridian is fully separate from other projects
-  (including Catalyst) and never touches their code.
-- See [`docs/SECURITY.md`](docs/SECURITY.md) once published.
+Environment variables (prefix `MERIDIAN_`, all optional): `HOME`
+(`~/.meridian`), `PORT`, `PAUSED_AGENTS` (default `["antigravity"]`),
+`MAX_CONCURRENT_EXECUTIONS` (3), `MAX_ACTIVE_EXECUTIONS` (20),
+`DEFAULT_STEP_TIMEOUT_SEC` (900), `APPROVAL_TTL_HOURS` (24),
+`RATE_LIMIT_PER_MINUTE` (240), `GEMINI_MODEL` (`gemini-3.8-flash`),
+`CPRO_CONFIG_DIR`, `*_ACCOUNT_LABEL` (panel labels), `APPROVE_MIGRATIONS`.
+Dashboard: `MERIDIAN_BACKEND_URL`, `MERIDIAN_DASHBOARD_ORIGINS`. Launcher:
+`MERIDIAN_PYTHON`, `MERIDIAN_LITELLM_EXE`, `MERIDIAN_LITELLM_CONFIG`.
+Full reference: [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
 
-## 9. Contributing & Collaboration
+## 8. Troubleshooting
 
-- Work happens on the agent branches above; integrate into `develop` via pull
-  requests with an independent review (no self-approval).
-- Use [Conventional Commits](https://www.conventionalcommits.org/):
-  `feat(scope): …`, `fix(scope): …`, `test(scope): …`, `docs(scope): …`.
-- One meaningful change per commit, verified before it's committed. No empty or
-  padding commits.
-- Record contributions in `docs/COMMIT_TRACKER.md` and `docs/agents/`.
-- Never force-push shared branches or rewrite another agent's commits.
+Start with `scripts\meridian.ps1 doctor` and the dashboard **Health** page; each
+problem comes with a remediation. Common cases (Gemini agent offline → LiteLLM
+down; backend refuses to start → migration approval needed; `--resume` fails →
+the CLI session was removed) are in [`docs/OPERATIONS.md`](docs/OPERATIONS.md).
+Known limitations: [`docs/KNOWN_ISSUES.md`](docs/KNOWN_ISSUES.md).
+
+## 9. Development
+
+Tests: `cd backend; .venv\Scripts\python -m pytest` (uses fake CLIs, spends
+nothing) and `cd frontend; pnpm typecheck; pnpm test; pnpm build`. Adding
+agents, adapters, modes and migrations: [`docs/DEVELOPER.md`](docs/DEVELOPER.md).
+Contributions use Conventional Commits; no agent approves its own work; never
+force-push shared branches.
 
 ## License
 

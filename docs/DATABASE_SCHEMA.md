@@ -138,3 +138,9 @@ Agent rows are seeded idempotently on startup: `claude` → `cpro`,
 | `topic` | `TEXT` | `NOT NULL` |
 | `content` | `TEXT` | `NOT NULL` |
 | `created_at` | `DATETIME` | `NOT NULL` |
+
+## Revision 0003 (0.2.0)
+- `approvals`: id, task_id (FK CASCADE), execution_id (FK CASCADE), operation_type, description, target_resource, reasons_json, risk, requested_by, status (pending|approved|rejected|expired|superseded), decided_by, decision_note, created_at, expires_at, decided_at. Rows are never deleted (audit history).
+- `memory_entries`: id, kind, title, content, status (fact|proposal|outdated|superseded), source_files_json, tags_json, author, source_task_id, source_execution_id, git_commit, supersedes_id (self FK), created_at, updated_at.
+- `agent_messages.parent_message_id` (self FK, SET NULL): threading.
+- Integrity: `PRAGMA foreign_keys=ON`, WAL, busy_timeout 5 s; `meridian.db.integrity.check` runs integrity_check + foreign_key_check.

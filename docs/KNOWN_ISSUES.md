@@ -104,9 +104,34 @@ Updated by Claude Pro (`cpro`) on `recovery/claude-backend`.
   5 s busy timeout). Very chatty parallel runs could contend; batching is a
   possible optimisation.
 
-### KI-012: Dashboard types pending alignment
+### KI-012: Dashboard types pending alignment (resolved in Phase 4)
 - **Description:** The backend returns both contract and dashboard field names
   (see `API_COMPAT.md`); the dashboard should treat `ReviewRecord.step_id` as nullable.
+
+### KI-015: Antigravity permission boundary cannot be enforced
+agy has no equivalent of Claude Code's permission rules. Meridian refuses
+`workspace_edit` work for Antigravity; read-only work relies on agy's own
+defaults. Review this before reactivating Antigravity (docs/OPERATIONS.md).
+
+### KI-016: Permission rules are enforced by Claude Code, not the OS
+Agents run as the operator's OS user. The deny/allow rules (docs/SECURITY.md
+§7.2) are enforced by the CLI and were verified against Claude Code 2.1.332
+with a real-CLI matrix (scratchpad `real_perms.py`); a future CLI release could
+change rule semantics. Re-run that matrix after upgrading Claude Code.
+
+### KI-017: Session resumption depends on the CLI's local session store
+`--resume` was verified (2026-11-29) to recall context across a fresh
+backend/registry and a different working directory for both agents, and an
+unknown session id fails explicitly ("No conversation found"). Sessions live
+in the CLI profile directory; clearing it, or a CLI upgrade that changes the
+store, makes old session ids fail. Meridian reports the failure, never starts
+a new session silently.
+
+### KI-018: Live integration-stable backend predates Phase 4
+The running backend (integration-stable worktree) still uses the Phase 3
+permission flags. The Phase 4 real-CLI matrix showed that, with those flags,
+a workspace-edit agent could run `rm` and read `.env` files. Use read-only
+tasks on it until the Phase 4 changes are approved and deployed.
 
 ## 2. Resolved
 

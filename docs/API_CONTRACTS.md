@@ -257,3 +257,28 @@ Request:
 }
 ```
 Response `201`: `SharedContextEntry`.
+
+## Phase 4–6 additions (0.2.0)
+
+All routes need the bearer token (the BFF adds it server-side). Mutations are rate-limited (429 + Retry-After).
+
+| Method | Path | Notes |
+|---|---|---|
+| POST | `/api/v1/tasks/plan` | Dry run of `POST /tasks` (body identical): `{mode, primary_agent, analysis, approval_reasons, relevant_files, steps[]}`. Nothing stored. |
+| POST | `/api/v1/tasks` | New fields: `mode: "auto"`, `review_rounds` (1–3), `verify_tests`. 429 if `max_active_executions` reached (task kept, not started). |
+| GET | `/api/v1/approvals?status&execution_id&task_id` | Persistent requests; expired ones are swept first. |
+| POST | `/api/v1/approvals` | Agent/orchestrator request (`requested_by_agent` ∈ claude, gemini, antigravity, meridian). Grants nothing. |
+| POST | `/api/v1/approvals/{id}/decision` | `{decision: approved|rejected, note}`. Human only (403 otherwise), final (409 on repeat/expired). Approving an execution's request starts it. |
+| POST | `/api/v1/executions/{id}/approve` · `/reject` | Same decision path. Reject only while `waiting_for_approval`. |
+| POST | `/api/v1/executions/{id}/follow-up` | New `require_approval`; inherits the parent's forced approval; sensitive follow-ups wait. |
+| POST | `/api/v1/agents/{id}/instruction` | Now a scheduled single-mode task: 201 `{agent_id, task_id, execution_id, status, resumed_session}`; `resume_session` continues the agent's last CLI session. 422 for paused agents, 404 unknown. |
+| GET | `/api/v1/messages/{id}/thread` | Message, ancestors and replies. |
+| GET | `/api/v1/messages/context/{task_id}` | Grouped open questions/escalations, decisions, findings, results, files. |
+| POST | `/api/v1/messages` | `sender` must be `user`; optional `parent_message_id` (marks the parent `read`). |
+| GET/POST | `/api/v1/memory` | Search (`q, kind, status, include_superseded, limit`) → `{entries, total, returned}`; create (`status` fact/proposal). Entries carry `freshness`. |
+| GET/PATCH | `/api/v1/memory/{id}` | Status fact/proposal/outdated; superseded entries are read-only (409). |
+| POST | `/api/v1/memory/{id}/supersede` · GET `/history` | New version / version chain. |
+| GET | `/api/v1/git/diff?agent&path` | Read-only, redacted, ≤200 KB; path must be worktree-relative. |
+| GET | `/api/v1/diagnostics/health` · `/logs` · `/export` | Component health (no agent invoked) · structured log tail · redacted bundle. |
+
+Review findings now carry `severity` ∈ critical/high/medium/low/info (legacy warning→medium, error→high), `evidence`, `impact`, `reproduction`, `recommendation`, `resolution`, `resolution_note`.
