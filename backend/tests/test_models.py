@@ -18,6 +18,9 @@ from meridian.db.models import ExecutionRunModel, ReviewModel, TaskModel
 from meridian.db.session import Database
 
 EXPECTED_TABLES = {
+    "agent_messages",
+    "approvals",
+    "memory_entries",
     "agents", "tasks", "execution_runs", "execution_steps", "execution_logs",
     "reviews", "usage_records", "shared_context_entries",
 }

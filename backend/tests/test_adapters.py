@@ -117,9 +117,12 @@ def test_claude_code_parser_on_recorded_gemini_stream(settings):
     assert [e.kind for e in events] == ["status", "thinking", "text", "result"]
 
 
-def test_claude_pro_keeps_estimated_cost(settings):
+def test_claude_pro_cost_is_subscription_not_spend(settings):
+    # Claude Pro is billed by subscription: the CLI's API-list-price figure is kept
+    # as reported_cost_usd for information, and never counted as spend.
     state, _ = _parse(make_fake(FakeClaudePro, settings), CLAUDE_STREAM)
-    assert state.usage.cost_basis == CostBasis.ESTIMATED and state.usage.cost_usd == pytest.approx(0.024784)
+    assert state.usage.cost_basis == CostBasis.SUBSCRIPTION and state.usage.cost_usd == 0.0
+    assert state.usage.reported_cost_usd == pytest.approx(0.024784)
 
 
 def test_claude_code_parser_error_result(settings):

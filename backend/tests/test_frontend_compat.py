@@ -52,7 +52,7 @@ async def test_every_dashboard_type_is_satisfied(client):
         assert not missing(review, "ReviewRecord") and review["step_id"]
         for finding in review["findings"]:
             assert not missing(finding, "ReviewFinding")
-            assert finding["severity"] in ("info", "warning", "error")
+            assert finding["severity"] in ("critical", "high", "medium", "low", "info")  # Phase 5 scale (types.ts FindingSeverity)
 
     for entry in (await client.get(f"/api/v1/executions/{detail['id']}/logs")).json()["logs"]:
         assert not missing(entry, "ExecutionLogEntry")

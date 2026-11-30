@@ -64,7 +64,30 @@ def test_review_verdict_requires_explicit_first_line(text, decision):
 
 def test_review_findings_with_locations():
     _, findings = parse_review("CHANGES_REQUESTED\n- [error] unchecked input at api/tasks.py:42\n- [info] ok\nprose")
-    assert [(f.severity, f.file, f.line) for f in findings] == [("error", "api/tasks.py", 42), ("info", None, None)]
+    assert [(f.severity, f.file, f.line) for f in findings] == [("high", "api/tasks.py", 42), ("info", None, None)]
+
+
+def test_review_severity_scale_details_and_resolutions():
+    from meridian.orchestration.review_parser import parse_resolutions
+
+    decision, findings = parse_review("\n".join([
+        "CHANGES_REQUESTED",
+        "- [CRITICAL] token logged at app/log.py:9",
+        "  Evidence: log line 9 prints it",
+        "  Impact: credential leak",
+        "  Reproduction: run x",
+        "  Recommendation: redact",
+        "- [LOW] naming",
+        "- [INFORMATIONAL] fyi",
+    ]))
+    assert decision.value == "changes_requested"
+    assert [f.severity for f in findings] == ["critical", "low", "info"]
+    assert findings[0].impact == "credential leak" and findings[0].recommendation == "redact"
+    assert findings[0].evidence and findings[0].reproduction == "run x"
+    res = parse_resolutions("\n".join([
+        "ACCEPTED: finding 1 - real", "REJECTED: finding 2 - false positive", "- FIXED finding #1",
+        "RESOLVED: finding 3"]))
+    assert res == {1: ("fixed", ""), 2: ("rejected", "false positive"), 3: ("verified", "")}
 
 
 def test_prompts_clip_prior_output_and_add_review_instructions():

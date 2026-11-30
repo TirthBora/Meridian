@@ -56,6 +56,7 @@ def settings(tmp_path: Path) -> MeridianSettings:
         cancel_grace_sec=1.0,
         cpro_config_dir=tmp_path / "fake-claude-pro-profile",
         allowed_hosts=["127.0.0.1", "localhost", "test", "testserver"],
+        paused_agents=[],  # the existing suites exercise all three agents; pausing has its own tests
     )
     s.ensure_directories()
     for defn in AGENT_DEFINITIONS:
@@ -115,9 +116,16 @@ async def wait_terminal(client: httpx.AsyncClient, execution_id: str, timeout: f
     deadline = time.monotonic() + timeout
     while time.monotonic() < deadline:
         detail = (await client.get(f"/api/v1/executions/{execution_id}")).json()
-        if detail["status"] in ("completed", "failed", "cancelled"):
+        if detail["status"] in ("completed", "failed", "cancelled", "interrupted"):
             app_state = client._transport.app.state.meridian  # type: ignore[attr-defined]
             if not app_state.scheduler.is_active(execution_id):
                 return detail
         await asyncio.sleep(0.1)
     raise AssertionError(f"execution {execution_id} not terminal after {timeout}s")
+
+
+@pytest.fixture
+def paused_settings(settings: MeridianSettings) -> MeridianSettings:
+    """The production default: Antigravity paused (quota unavailable)."""
+    settings.paused_agents = ["antigravity"]
+    return settings

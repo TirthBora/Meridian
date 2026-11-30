@@ -98,8 +98,10 @@ async def test_manual_review_validates_step_author(client):
         "findings": [{"severity": "warning", "description": "legacy field names accepted", "file_path": "x.ts", "line_number": 1}]})
     assert good.status_code == 201
     review = good.json()
-    assert review["findings"][0] == {"severity": "warning", "message": "legacy field names accepted",
-                                     "file": "x.ts", "line": 1, "category": None, "suggestion": None}
+    finding = review["findings"][0]
+    # legacy severity "warning" is normalised to the Phase 5 scale
+    assert {k: finding[k] for k in ("severity", "message", "file", "line", "resolution")} == {
+        "severity": "medium", "message": "legacy field names accepted", "file": "x.ts", "line": 1, "resolution": "open"}
     patched = await client.patch(f"/api/v1/reviews/{review['id']}", json={"decision": "approved"})
     assert patched.json()["decision"] == "approved"
     listed = (await client.get("/api/v1/reviews?reviewer_agent=antigravity")).json()
@@ -138,9 +140,12 @@ async def test_cancel_kills_running_execution(client):
 async def test_pause_resume_and_retry(client):
     created = await _task(client, mode="pipeline", prompt="[[SLEEP]]", target_agents=["antigravity", "claude"])
     execution_id = created["execution"]["id"]
-    assert (await client.post(f"/api/v1/executions/{execution_id}/pause")).json()["status"] == "paused"
-    assert (await client.post(f"/api/v1/executions/{execution_id}/pause")).status_code == 409
-    assert (await client.post(f"/api/v1/executions/{execution_id}/resume")).json()["status"] == "running"
+    p1 = await client.post(f"/api/v1/executions/{execution_id}/pause")
+    p2 = await client.post(f"/api/v1/executions/{execution_id}/pause")
+    r1 = await client.post(f"/api/v1/executions/{execution_id}/resume")
+    assert p1.json()["status"] == "paused"
+    assert p2.status_code == 409
+    assert r1.json()["status"] in ("running", "queued")
     await client.post(f"/api/v1/executions/{execution_id}/cancel")
     await wait_terminal(client, execution_id)
     retried = (await client.post(f"/api/v1/executions/{execution_id}/retry")).json()
@@ -154,7 +159,7 @@ async def test_manual_start_of_pending_execution(client):
     created = await _task(client, auto_start=False)
     assert created["execution"]["status"] == "pending"
     started = await client.post(f"/api/v1/executions/{created['execution']['id']}/start")
-    assert started.json()["status"] == "running"
+    assert started.json()["status"] in ("queued", "running")  # queued until a slot is free
     assert (await wait_terminal(client, created["execution"]["id"]))["status"] == "completed"
 
 
@@ -172,9 +177,13 @@ async def test_analytics_counts_only_trustworthy_cost(client):
     summary = (await client.get("/api/v1/analytics/summary")).json()
     assert summary["total_executions"] == 1 and summary["completed_executions"] == 1
     assert summary["total_input_tokens"] == 100 + 100 + 50
-    assert summary["total_estimated_cost_usd"] == pytest.approx(0.0123)  # claude only
+    # No API-billed agent here: Claude Pro is subscription (figure kept as 'reported'),
+    # Gemini's figure is unreliable, agy reports none. So no spend is summed at all.
+    assert summary["total_estimated_cost_usd"] == 0
     assert summary["cost_is_partial"] is True
     by_agent = {a["agent_id"]: a for a in summary["by_agent"]}
+    assert by_agent["claude"]["cost_bases"] == ["subscription"] and by_agent["claude"]["estimated_cost_usd"] == 0
+    assert by_agent["claude"]["reported_cost_usd"] == pytest.approx(0.0123)
     assert by_agent["gemini"]["estimated_cost_usd"] == 0 and by_agent["gemini"]["cost_bases"] == ["unreliable"]
     assert by_agent["antigravity"]["cost_bases"] == ["unavailable"]
     assert by_agent["claude"]["success_rate"] == 1.0
