@@ -300,7 +300,7 @@ async def test_multi_round_findings_carry_forward_and_resolve_the_right_finding(
 
 
 async def test_memory_entries_are_redacted(client):
-    secret = "sk-ant-api03-" + "Z" * 30
+    secret = "sk-ant-api03-" + "Z" * 30  # fake value for the redaction test; meridian-secret-scan:allow
     entry = (await client.post("/api/v1/memory", json={"kind": "convention", "title": "keys",
                                                          "content": f"use {secret}"})).json()
     assert secret not in entry["content"] and "[REDACTED]" in entry["content"]
