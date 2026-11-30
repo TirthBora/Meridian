@@ -9,6 +9,8 @@ is shared, so every adapter gets the same guarantees.
 
 from __future__ import annotations
 
+import re
+
 import inspect
 import json
 import time
@@ -21,7 +23,7 @@ from typing import Any, Literal
 from meridian.adapters.process import LaunchSpec, ProcessRunner
 from meridian.adapters.workspace import WorkspaceError, WorktreeLock, lock_path_for, validate_workspace
 from meridian.config import MeridianSettings
-from meridian.schemas.enums import AgentHealth, AgentId, CostBasis
+from meridian.schemas.enums import AgentHealth, AgentId, CostBasis, PermissionProfile
 from meridian.security.env_sanitizer import EnvSanitizer
 from meridian.security.redactor import SecretRedactor
 from meridian.security.stream_redactor import DeltaRedactor, LineRedactor
@@ -30,6 +32,23 @@ EventKind = Literal["text", "thinking", "tool", "status", "result", "error", "st
 
 PROBE_PROMPT = "Reply with exactly the text MERIDIAN_ADAPTER_OK and nothing else. Do not use any tools."
 PROBE_TOKEN = "MERIDIAN_ADAPTER_OK"
+
+
+SESSION_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9-]{7,63}")
+
+
+@dataclass(frozen=True)
+class RunOptions:
+    """Per-step execution flags (permissions, session resumption, approval)."""
+
+    permission_profile: PermissionProfile = PermissionProfile.READ_ONLY
+    sensitive_approved: bool = False
+    resume_session_id: str | None = None
+
+    def __post_init__(self) -> None:
+        # A CLI session id is a UUID-like token; anything else (flags, paths) is refused.
+        if self.resume_session_id is not None and not SESSION_ID.fullmatch(self.resume_session_id):
+            raise ValueError("invalid session id")
 
 
 @dataclass
@@ -55,6 +74,7 @@ class UsageReport:
     cache_write_tokens: int = 0
     thinking_tokens: int = 0
     cost_usd: float = 0.0
+    reported_cost_usd: float | None = None
     cost_basis: CostBasis = CostBasis.UNAVAILABLE
     reported: bool = False
 
@@ -126,7 +146,12 @@ class BaseAgentAdapter(ABC):
         """argv prefix for this environment's CLI (resolved, never a .cmd/.bat)."""
 
     @abstractmethod
-    def build_args(self, prompt: str) -> list[str]:
+    def build_args(
+        self,
+        prompt: str,
+        options: RunOptions | None = None,
+        session_id: str | None = None,
+    ) -> list[str]:
         """Arguments after the executable for a non-interactive streaming run."""
 
     @abstractmethod
@@ -152,7 +177,12 @@ class BaseAgentAdapter(ABC):
         return []
 
     # ---- shared behaviour ---------------------------------------------------
-    def launch_spec(self, prompt: str) -> LaunchSpec:
+    def launch_spec(
+        self,
+        prompt: str,
+        options: RunOptions | None = None,
+        session_id: str | None = None,
+    ) -> LaunchSpec:
         prompt = prompt.strip()
         if not prompt:
             raise ValueError("prompt is empty")
@@ -165,8 +195,9 @@ class BaseAgentAdapter(ABC):
         extra = self.extra_env()
         for literal in self.secret_literals():
             self.redactor.add_literal(literal)
+        opts = options or (RunOptions(resume_session_id=session_id) if session_id else RunOptions())
         return LaunchSpec(
-            argv=[*self.executable(), *self.build_args(prompt)],
+            argv=[*self.executable(), *self.build_args(prompt, options=opts)],
             env=self.sanitizer.build_env(extra_env=extra),
             cwd=self.workspace,
         )
@@ -180,14 +211,25 @@ class BaseAgentAdapter(ABC):
         prompt: str,
         *,
         execution_key: str,
+        options: RunOptions | None = None,
+        session_id: str | None = None,
         stream_callback: StreamCallback | None = None,
+        on_spawn: Callable[[int], None] | None = None,
         timeout_sec: float | None = None,
     ) -> ExecutionResult:
+        if self.settings.is_paused(self.agent_id):
+            return ExecutionResult(
+                success=False,
+                output="",
+                exit_code=None,
+                duration_ms=0,
+                error_message=f"agent '{self.agent_id.value}' is paused ({self.settings.paused_reason})",
+            )
         started = time.monotonic()
         lock: WorktreeLock | None = None
         try:
             await self.validate_workspace()
-            spec = self.launch_spec(prompt)
+            spec = self.launch_spec(prompt, options=options, session_id=session_id)
             # Cross-process exclusion: one agent run per worktree across all
             # Meridian processes (the scheduler's asyncio locks are per-process).
             lock = WorktreeLock(await lock_path_for(
@@ -258,6 +300,7 @@ class BaseAgentAdapter(ABC):
                 timeout_sec=timeout_sec or self.settings.default_step_timeout_sec,
                 max_bytes=self.settings.max_output_bytes,
                 max_line_chars=self.settings.max_line_chars,
+                on_spawn=on_spawn,
             )
         finally:
             lock.release()

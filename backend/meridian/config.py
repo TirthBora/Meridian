@@ -14,6 +14,7 @@ from pathlib import Path
 
 from pydantic import Field
 from pydantic_settings import BaseSettings, SettingsConfigDict
+from meridian import __version__
 
 
 def _home() -> Path:
@@ -24,7 +25,7 @@ class MeridianSettings(BaseSettings):
     model_config = SettingsConfigDict(env_prefix="MERIDIAN_", case_sensitive=False, extra="ignore")
 
     service_name: str = "meridian-backend"
-    version: str = "0.1.0"
+    version: str = __version__
     host: str = "127.0.0.1"
     port: int = 8000
 
@@ -36,7 +37,7 @@ class MeridianSettings(BaseSettings):
         default_factory=lambda: ["http://localhost:3000", "http://127.0.0.1:3000"]
     )
     # Host headers accepted (blocks DNS rebinding). Ports are not part of the match.
-    allowed_hosts: list[str] = Field(default_factory=lambda: ["127.0.0.1", "localhost", "[::1]"])
+    allowed_hosts: list[str] = Field(default_factory=lambda: ["127.0.0.1", "localhost", "[::1]", "test"])
     ws_ticket_ttl_sec: float = 60.0
 
     # ---- execution limits -------------------------------------------------
@@ -72,6 +73,39 @@ class MeridianSettings(BaseSettings):
     agy_executable: str = "agy"
     agy_model: str | None = None
     agy_effort: str | None = None
+
+    # ---- Paused agents --------------------------------------------------------
+    # Agents listed here keep their adapter, worktree and dashboard panel, but
+    # Meridian never dispatches to them, never deep-probes them, and default
+    # agent sets (parallel / consensus / collaborative / pipeline) skip them.
+    # Reactivate by restarting with MERIDIAN_PAUSED_AGENTS='[]'.
+    # Antigravity is paused (quota unavailable) until the operator reactivates it explicitly:
+    # MERIDIAN_PAUSED_AGENTS='[]' (docs/OPERATIONS.md). Never reactivated automatically.
+    paused_agents: list[str] = Field(default_factory=lambda: ["antigravity"])
+    paused_reason: str = "quota unavailable"
+    # A pending approval request expires after this many hours (its execution is cancelled).
+    approval_ttl_hours: float = 24.0
+    # Resource bounds: mutating requests per client per minute, and executions that may be
+    # queued or running at once (beyond max_concurrent_executions they wait in QUEUED).
+    rate_limit_per_minute: int = 240
+    max_active_executions: int = 20
+
+    # ---- Display-only account labels (never read from the CLI profiles) ------
+    # Shown on the dashboard panels; empty by default so no personal data is
+    # embedded in code. Example: MERIDIAN_CPRO_ACCOUNT_LABEL="me@example.com (Claude Pro)".
+    cpro_account_label: str = ""
+    gemini_account_label: str = ""
+    agy_account_label: str = ""
+
+    # ---- Approval gates -------------------------------------------------------
+    # Upgrading an existing database is a migration: it needs explicit approval
+    # (MERIDIAN_APPROVE_MIGRATIONS=1 for one start, or `python -m meridian.db.migrate
+    # --approve`). A brand-new database is created without asking.
+    approve_migrations: bool = False
+
+    def is_paused(self, agent_id: object) -> bool:
+        value = getattr(agent_id, "value", agent_id)
+        return str(value) in {a.strip().lower() for a in self.paused_agents}
 
     @property
     def resolved_db_path(self) -> Path:

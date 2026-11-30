@@ -43,14 +43,22 @@ SUMMARY_CHARS = 280
 ESTIMATED = CostBasis.ESTIMATED.value
 
 
-def agent_summary(row: AgentModel) -> AgentSummary:
+def agent_summary(row: AgentModel, settings: MeridianSettings | None = None) -> AgentSummary:
+    from meridian.config import get_settings
+
+    s = settings or get_settings()
+    is_paused = s.is_paused(row.id)
+    health = "paused" if is_paused else row.health
+    available = False if is_paused else row.available
     return AgentSummary(
         id=row.id, name=row.name, role=row.role, cli_command=row.cli_command,
-        cli_version=row.cli_version, available=row.available, health=row.health,
+        cli_version=row.cli_version, available=available, health=health,
         branch=row.branch, worktree_path=display_path(row.worktree_path),
         capabilities=row.capabilities, last_probed_at=row.last_probed_at,
         provider=row.provider, model=row.model, model_verified=row.model_verified,
         auth_profile=row.auth_profile, health_detail=row.health_detail,
+        paused=is_paused,
+        paused_reason=s.paused_reason if is_paused else None,
     )
 
 
@@ -74,6 +82,9 @@ def _summary(text: str | None) -> str | None:
 
 
 def step_summary(row: ExecutionStepModel, usage: list[UsageRecordModel]) -> ExecutionStepSummary:
+    model = usage[0].model if usage else None
+    cost_basis = CostBasis(usage[0].cost_basis) if usage else None
+    reported_cost = usage[0].estimated_cost_usd if usage and usage[0].cost_basis == ESTIMATED else None
     return ExecutionStepSummary(
         id=row.id, execution_id=row.execution_id, step_order=row.step_order,
         agent_id=row.agent_id, step_type=row.step_type, prompt=row.prompt, status=row.status,
@@ -83,6 +94,11 @@ def step_summary(row: ExecutionStepModel, usage: list[UsageRecordModel]) -> Exec
         input_tokens=sum(u.input_tokens for u in usage),
         output_tokens=sum(u.output_tokens for u in usage),
         estimated_cost_usd=sum(u.estimated_cost_usd for u in usage if u.cost_basis == ESTIMATED),
+        pid=row.pid,
+        session_id=row.session_id,
+        model=model,
+        cost_basis=cost_basis,
+        reported_cost_usd=reported_cost,
     )
 
 
@@ -121,9 +137,41 @@ def log_entry(row: ExecutionLogModel, agent_by_step: dict[str, str]) -> Executio
 
 
 def context_entry(row: SharedContextEntryModel) -> SharedContextEntry:
+    content_raw = row.content or ""
+    task_id = None
+    recipient_agent = None
+    message_type = None
+    related_files: list[str] = []
+    status = None
+    body_text = content_raw
+
+    if content_raw.startswith('{"__msg__":'):
+        import json
+
+        try:
+            parsed = json.loads(content_raw)
+            body_text = parsed.get("content", content_raw)
+            task_id = parsed.get("task_id")
+            recipient = parsed.get("recipient_agent")
+            recipient_agent = AgentId(recipient) if recipient else None
+            message_type = parsed.get("message_type")
+            related_files = parsed.get("related_files") or []
+            status = parsed.get("status")
+        except Exception:
+            body_text = content_raw
+
     return SharedContextEntry(
-        id=row.id, execution_id=row.execution_id, author_agent=row.author_agent,
-        topic=row.topic, content=row.content, created_at=row.created_at,
+        id=row.id,
+        execution_id=row.execution_id,
+        task_id=task_id,
+        author_agent=AgentId(row.author_agent) if isinstance(row.author_agent, str) else row.author_agent,
+        recipient_agent=recipient_agent,
+        message_type=message_type,
+        topic=row.topic,
+        content=body_text,
+        related_files=related_files,
+        status=status,
+        created_at=row.created_at,
     )
 
 
@@ -147,24 +195,30 @@ async def execution_summaries(s: AsyncSession, runs: list[ExecutionRunModel]) ->
     for r in runs:
         active = [st.id for st in steps_by_run[r.id] if st.status == "running"]
         summaries.append(ExecutionSummary(
-            id=r.id, task_id=r.task_id, task_title=titles.get(r.task_id), mode=r.mode, status=r.status,
+            id=r.id, task_id=r.task_id, parent_execution_id=getattr(r, "parent_execution_id", None),
+            task_title=titles.get(r.task_id), mode=r.mode, status=r.status,
             error_message=r.error_message, started_at=r.started_at, completed_at=r.completed_at,
             created_at=r.created_at,
             steps=[step_summary(st, usage_by_step[st.id]) for st in steps_by_run[r.id]],
             active_step_ids=active, lifecycle_note=lifecycle_note(r.status, len(active)),
+            permission_profile=getattr(r, "permission_profile", "read_only") or "read_only",
+            approval_reasons=getattr(r, "approval_reasons", []),
+            approved=bool(getattr(r, "sensitive_approved", False)),
         ))
     return summaries
 
 
 def lifecycle_note(status: str, running_steps: int) -> str | None:
-    """Plain-language explanation of pause (ORC-01). Pause never suspends a process."""
-    if status != "paused":
-        return None
-    if running_steps:
-        return (f"Paused: no further steps will start. {running_steps} step(s) already running will "
-                "continue until they finish - pause does not suspend a running agent process. "
-                "Use cancel to stop it immediately.")
-    return "Paused: no further steps will start until resumed. Use cancel to stop the execution."
+    """Plain-language explanation of pause and interrupted states (ORC-01)."""
+    if status == "paused":
+        if running_steps:
+            return (f"Paused: no further steps will start. {running_steps} step(s) already running will "
+                    "continue until they finish - pause does not suspend a running agent process. "
+                    "Use cancel to stop it immediately.")
+        return "Paused: no further steps will start until resumed. Use cancel to stop the execution."
+    if status == "interrupted":
+        return "Interrupted: backend restarted while running; it was not resumed automatically. Use retry to run it again."
+    return None
 
 
 async def execution_detail(s: AsyncSession, run: ExecutionRunModel) -> ExecutionDetail:
@@ -174,3 +228,16 @@ async def execution_detail(s: AsyncSession, run: ExecutionRunModel) -> Execution
     usage = (await s.scalars(select(UsageRecordModel).where(UsageRecordModel.execution_id == run.id))).all()
     return ExecutionDetail(**summary.model_dump(), reviews=[review_record(r) for r in reviews],
                            usage_summary=usage_summary(list(usage)))
+
+
+def approval_record(row) -> "ApprovalRecord":
+    from meridian.schemas.approvals import ApprovalRecord
+
+    return ApprovalRecord(
+        id=row.id, task_id=row.task_id, execution_id=row.execution_id, operation_type=row.operation_type,
+        description=row.description, target_resource=row.target_resource or "", reasons=row.reasons,
+        risk=row.risk, requested_by=row.requested_by, requested_by_agent=row.requested_by,
+        status=row.status, decided_by=row.decided_by, decision_note=row.decision_note,
+        created_at=row.created_at, expires_at=row.expires_at, decided_at=row.decided_at,
+        resolved_at=row.decided_at,
+    )

@@ -44,11 +44,19 @@ class ExecutionStepSummary(BaseModel):
     input_tokens: int = 0
     output_tokens: int = 0
     estimated_cost_usd: float = 0.0
+    # Phase 3: OS process id of the step's CLI process and the CLI session id
+    # (a follow-up instruction can resume that session).
+    pid: int | None = None
+    session_id: str | None = None
+    model: str | None = None
+    cost_basis: CostBasis | None = None
+    reported_cost_usd: float | None = None
 
 
 class ExecutionSummary(BaseModel):
     id: str
     task_id: str
+    parent_execution_id: str | None = None
     task_title: str | None = None
     mode: ExecutionMode
     status: ExecutionStatus
@@ -61,6 +69,11 @@ class ExecutionSummary(BaseModel):
     # process that is already running. These fields make that visible.
     active_step_ids: list[str] = Field(default_factory=list)
     lifecycle_note: str | None = None
+    # Phase 3: permission profile and the human approval gate.
+    permission_profile: str = "read_only"
+    approval_reasons: list[str] = Field(default_factory=list)
+    approved: bool = False
+    parent_execution_id: str | None = None
 
 
 class ExecutionUsageSummary(BaseModel):
@@ -72,6 +85,7 @@ class ExecutionUsageSummary(BaseModel):
     estimated_cost_usd: float = 0.0
     duration_ms: int = 0
     cost_bases: list[CostBasis] = Field(default_factory=list)
+    reported_cost_usd: float = 0.0  # CLI cost figures that are not spend (informational)
 
 
 class ExecutionDetail(ExecutionSummary):

@@ -7,6 +7,10 @@ from pydantic import AliasChoices, BaseModel, Field, model_validator
 
 from meridian.schemas.enums import AgentId, ReviewDecision
 
+SEVERITY_ALIASES = {"warning": "medium", "warn": "medium", "error": "high", "informational": "info",
+                    "information": "info", "minor": "low", "major": "high", "blocker": "critical"}
+SEVERITY_RANK = {"info": 0, "low": 1, "medium": 2, "high": 3, "critical": 4}
+
 
 class ReviewFinding(BaseModel):
     """A single review finding.
@@ -16,12 +20,29 @@ class ReviewFinding(BaseModel):
     are still accepted on input for compatibility.
     """
 
-    severity: Literal["info", "warning", "error"] = "info"
+    # Phase 5 severity scale (critical..info); the Phase 1-3 values warning/error are
+    # still accepted on input and normalised (warning -> medium, error -> high).
+    severity: Literal["critical", "high", "medium", "low", "info"] = "info"
     message: str = Field(..., min_length=1, validation_alias=AliasChoices("message", "description"))
     file: str | None = Field(None, validation_alias=AliasChoices("file", "file_path"))
     line: int | None = Field(None, ge=1, validation_alias=AliasChoices("line", "line_number"))
     category: str | None = None
     suggestion: str | None = None
+    evidence: str | None = None
+    impact: str | None = None
+    reproduction: str | None = None
+    recommendation: str | None = None
+    # open -> accepted | rejected (author) -> fixed (author) -> verified | unresolved (reviewer)
+    resolution: Literal["open", "accepted", "rejected", "fixed", "verified", "unresolved"] = "open"
+    resolution_note: str | None = None
+
+    @model_validator(mode="before")
+    @classmethod
+    def _normalise_severity(cls, data):
+        if isinstance(data, dict):
+            sev = str(data.get("severity") or "info").lower()
+            data = {**data, "severity": SEVERITY_ALIASES.get(sev, sev)}
+        return data
 
 
 def _check_independent(author: AgentId | None, reviewer: AgentId | None) -> None:

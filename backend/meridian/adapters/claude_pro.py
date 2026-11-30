@@ -20,8 +20,9 @@ class ClaudeProAdapter(ClaudeCodeAdapter):
     agent_id = AgentId.CLAUDE
     display_name = "Claude Pro"
     provider = "anthropic"
-    # total_cost_usd is an API-list-price estimate; actual billing is the subscription.
-    cost_basis = CostBasis.ESTIMATED
+    # Billed by the Claude Pro subscription. Claude Code's total_cost_usd is an
+    # API-list-price figure; it is kept as reported_cost_usd, never as spend.
+    cost_basis = CostBasis.SUBSCRIPTION
 
     def model(self) -> str | None:
         return self.settings.cpro_model

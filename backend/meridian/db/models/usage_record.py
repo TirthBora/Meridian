@@ -42,5 +42,8 @@ class UsageRecordModel(Base):
         String(16), default="unavailable", server_default="unavailable"
     )
     provider: Mapped[str | None] = mapped_column(String(64))
+    # What the CLI itself printed as cost (e.g. Claude Code's API-list-price
+    # figure for a Claude Pro run). Informational only: never summed as spend.
+    reported_cost_usd: Mapped[float | None] = mapped_column(Float)
 
     execution: Mapped[ExecutionRunModel] = relationship(back_populates="usage_records")

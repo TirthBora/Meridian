@@ -12,8 +12,10 @@ from sqlalchemy import func, select
 
 from meridian.api.serializers import execution_detail, execution_summaries, log_entry
 from meridian.api.state import AppState, get_state
-from meridian.db.models import ExecutionLogModel, ExecutionRunModel, ExecutionStepModel
-from meridian.orchestration.scheduler import LifecycleError
+from meridian.db.models import ExecutionLogModel, ExecutionRunModel, ExecutionStepModel, TaskModel
+from meridian.orchestration.approvals import ApprovalError
+from meridian.orchestration.scheduler import CapacityError, LifecycleError, PlanError
+from meridian.schemas.messages import ApprovalRequest, FollowUpRequest, FollowUpResponse
 from meridian.schemas import (
     ExecutionDetail,
     ExecutionListResponse,
@@ -68,8 +70,12 @@ async def _lifecycle(state: AppState, execution_id: str, op) -> ExecutionDetail:
         new_id = await op(execution_id)
     except KeyError as exc:
         raise HTTPException(404, "execution not found") from exc
+    except CapacityError as exc:
+        raise HTTPException(429, str(exc)) from exc
     except LifecycleError as exc:
         raise HTTPException(409, str(exc)) from exc
+    except ApprovalError as exc:
+        raise HTTPException(exc.status_code, str(exc)) from exc
     return await _detail(state, new_id or execution_id)
 
 
@@ -97,6 +103,43 @@ async def cancel(execution_id: str, state: AppState = Depends(get_state)) -> Exe
 async def retry(execution_id: str, state: AppState = Depends(get_state)) -> ExecutionDetail:
     """Creates and starts a NEW execution of the same task; returns that execution."""
     return await _lifecycle(state, execution_id, state.scheduler.retry)
+
+
+@router.post("/{execution_id}/approve", response_model=ExecutionDetail)
+async def approve(execution_id: str, req: ApprovalRequest | None = None, auto_start: bool = True,
+                  state: AppState = Depends(get_state)) -> ExecutionDetail:
+    """Human approval of a sensitive execution (waiting_for_approval -> pending, then start)."""
+    async def op(eid: str) -> None:
+        await state.scheduler.approve(eid, req.note if req else None)
+        if auto_start:
+            await state.scheduler.start(eid)
+    return await _lifecycle(state, execution_id, op)
+
+
+@router.post("/{execution_id}/reject", response_model=ExecutionDetail)
+async def reject(execution_id: str, req: ApprovalRequest | None = None,
+                 state: AppState = Depends(get_state)) -> ExecutionDetail:
+    async def op(eid: str) -> None:
+        await state.scheduler.reject(eid, req.note if req else None)
+    return await _lifecycle(state, execution_id, op)
+
+
+@router.post("/{execution_id}/follow-up", response_model=FollowUpResponse, status_code=201)
+async def follow_up(execution_id: str, req: FollowUpRequest, state: AppState = Depends(get_state)) -> FollowUpResponse:
+    """Further instruction to one agent of a finished execution; resumes its CLI session when possible."""
+    try:
+        task_id, new_id = await state.scheduler.follow_up(execution_id, req.agent_id, req.instruction,
+                                                          req.permission_profile, req.require_approval)
+    except KeyError as exc:
+        raise HTTPException(404, "execution not found") from exc
+    except LifecycleError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    except PlanError as exc:
+        raise HTTPException(422, str(exc)) from exc
+    async with state.db.session() as s:
+        task = await s.get(TaskModel, task_id)
+        resumed = bool(task.metadata_dict.get("_meridian", {}).get("resume_session_id"))
+    return FollowUpResponse(task_id=task_id, execution_id=new_id, resumed_session=resumed)
 
 
 @router.post("/{execution_id}/ws-ticket")

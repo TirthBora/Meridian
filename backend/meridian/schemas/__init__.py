@@ -1,6 +1,14 @@
 """Pydantic v2 schemas for Meridian API contracts."""
 
-from meridian.schemas.agents import AgentListResponse, AgentSummary
+from meridian.schemas.agents import (
+    AgentInstructionRequest,
+    AgentInstructionResponse,
+    AgentListResponse,
+    AgentPanelListResponse,
+    AgentPanelState,
+    AgentSummary,
+    TerminalLaunchResponse,
+)
 from meridian.schemas.analytics import AgentAnalytics, AnalyticsSummary
 from meridian.schemas.context import (
     SharedContextCreateRequest,
@@ -10,11 +18,15 @@ from meridian.schemas.context import (
 from meridian.schemas.enums import (
     AgentHealth,
     AgentId,
+    ApprovalStatus,
     CostBasis,
     ExecutionMode,
     ExecutionStatus,
     LogLevel,
     LogSource,
+    MessageStatus,
+    MessageType,
+    PermissionProfile,
     ReviewDecision,
     StepStatus,
     StepType,
@@ -48,9 +60,14 @@ __all__ = [
     "AgentAnalytics",
     "AgentHealth",
     "AgentId",
+    "AgentInstructionRequest",
+    "AgentInstructionResponse",
     "AgentListResponse",
+    "AgentPanelListResponse",
+    "AgentPanelState",
     "AgentSummary",
     "AnalyticsSummary",
+    "ApprovalStatus",
     "CostBasis",
     "ExecutionDetail",
     "ExecutionListResponse",
@@ -64,6 +81,9 @@ __all__ = [
     "HealthResponse",
     "LogLevel",
     "LogSource",
+    "MessageStatus",
+    "MessageType",
+    "PermissionProfile",
     "ReviewCreateRequest",
     "ReviewDecision",
     "ReviewFinding",

@@ -31,6 +31,11 @@ class ExecutionStepModel(Base):
     exit_code: Mapped[int | None] = mapped_column(Integer)
     error_message: Mapped[str | None] = mapped_column(Text)  # documented addition
     duration_ms: Mapped[int | None] = mapped_column(Integer)
+    # CLI session id reported by the run; lets a follow-up instruction resume
+    # the same CLI conversation (``--resume``) instead of resending context.
+    session_id: Mapped[str | None] = mapped_column(String(64))
+    # OS process id of the agent CLI while/after it ran (process-tree root).
+    pid: Mapped[int | None] = mapped_column(Integer)
     started_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
     completed_at: Mapped[datetime | None] = mapped_column(UTCDateTime())
 

@@ -335,6 +335,7 @@ class ProcessRunner:
         timeout_sec: float,
         max_bytes: int,
         max_line_chars: int,
+        on_spawn: Callable[[int], None] | None = None,
     ) -> RunOutcome:
         started = time.monotonic()
         elapsed = lambda: int((time.monotonic() - started) * 1000)  # noqa: E731
@@ -379,6 +380,11 @@ class ProcessRunner:
                 return RunOutcome(None, elapsed(), spawn_error="failed to resume suspended agent process")
         active = _Active(process=process, job=job)
         self._active[key] = active
+        if on_spawn is not None:
+            try:
+                on_spawn(process.pid)
+            except Exception:
+                pass
 
         budget = {"bytes": 0, "truncated": False}
 
@@ -522,3 +528,12 @@ class ProcessRunner:
             await asyncio.wait_for(process.wait(), timeout=self.grace_sec + 5)
         except asyncio.TimeoutError:
             pass
+
+    def get_pid(self, key: str) -> int | None:
+        active = self._active.get(key)
+        return active.process.pid if active and active.process else None
+
+    def is_running(self, key: str) -> bool:
+        active = self._active.get(key)
+        return active is not None and active.process.returncode is None
+

@@ -49,3 +49,31 @@ async def execution_ws(websocket: WebSocket, execution_id: str, after_seq: int =
         await websocket.close(code=1000)
     except (WebSocketDisconnect, HTTPException):
         return
+
+
+@router.websocket("/ws/terminal")
+async def terminal_ws(websocket: WebSocket, state: AppState = Depends(get_ws_state)) -> None:
+    """Streams real-time live terminal frames and panel state updates for all 3 CLI agents."""
+    if not origin_allowed(websocket.headers.get("origin"), state.origin_allowlist):
+        await websocket.close(code=FORBIDDEN_ORIGIN, reason="origin not allowed")
+        return
+    ticket = ticket_from_subprotocols(list(websocket.scope.get("subprotocols") or []))
+    if not state.tickets.consume(ticket, "terminal"):
+        await websocket.close(code=UNAUTHORIZED, reason="missing or invalid ticket")
+        return
+    await websocket.accept(subprotocol=PROTOCOL)
+    queue = state.process_manager.subscribe()
+    try:
+        # Send initial snapshot of all 3 agent panels
+        await websocket.send_json({
+            "type": "panels_update",
+            "panels": [p.model_dump() for p in state.process_manager.get_panel_states()],
+        })
+        while True:
+            frame = await queue.get()
+            await websocket.send_json(frame)
+    except (WebSocketDisconnect, HTTPException):
+        return
+    finally:
+        state.process_manager.unsubscribe(queue)
+

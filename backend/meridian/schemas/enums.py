@@ -27,27 +27,36 @@ class AgentHealth(str, Enum):
     BUSY = "busy"
     UNAVAILABLE = "unavailable"
     DEGRADED = "degraded"
+    PAUSED = "paused"
 
 
 class ExecutionMode(str, Enum):
     """Multi-agent orchestration execution modes."""
 
     SINGLE = "single"
+    INDIVIDUAL = "individual"
     PARALLEL = "parallel"
     PIPELINE = "pipeline"
     CROSS_REVIEW = "cross_review"
+    COLLABORATIVE = "collaborative"
     CONSENSUS = "consensus"
+    # Meridian analyses the task and chooses one of the modes above (resolved at creation).
+    AUTO = "auto"
 
 
 class ExecutionStatus(str, Enum):
     """Lifecycle status of a task or execution run."""
 
+    QUEUED = "queued"
     PENDING = "pending"
     RUNNING = "running"
+    REVIEWING = "reviewing"
+    WAITING_FOR_APPROVAL = "waiting_for_approval"
     PAUSED = "paused"
     COMPLETED = "completed"
     FAILED = "failed"
     CANCELLED = "cancelled"
+    INTERRUPTED = "interrupted"
 
     @property
     def is_terminal(self) -> bool:
@@ -55,7 +64,60 @@ class ExecutionStatus(str, Enum):
             ExecutionStatus.COMPLETED,
             ExecutionStatus.FAILED,
             ExecutionStatus.CANCELLED,
+            ExecutionStatus.INTERRUPTED,
         )
+
+    @property
+    def is_active(self) -> bool:
+        return self in (
+            ExecutionStatus.QUEUED,
+            ExecutionStatus.PENDING,
+            ExecutionStatus.RUNNING,
+            ExecutionStatus.REVIEWING,
+            ExecutionStatus.WAITING_FOR_APPROVAL,
+            ExecutionStatus.PAUSED,
+        )
+
+
+class MessageType(str, Enum):
+    """Structured message types for the inter-agent communication bus."""
+
+    TASK_ASSIGNMENT = "task_assignment"
+    PLAN = "plan"
+    FINDING = "finding"
+    REVIEW = "review"
+    QUESTION = "question"
+    RESPONSE = "response"
+    DECISION = "decision"
+    TEST_RESULT = "test_result"
+    INTEGRATION_RESULT = "integration_result"
+    ESCALATION = "escalation"
+
+    @classmethod
+    def _missing_(cls, value: object):
+        if isinstance(value, str):
+            lower = value.lower()
+            for member in cls:
+                if member.value == lower:
+                    return member
+        return None
+
+
+class ApprovalStatus(str, Enum):
+    """Human approval gate decision status."""
+
+    PENDING = "pending"
+    APPROVED = "approved"
+    REJECTED = "rejected"
+    EXPIRED = "expired"
+    SUPERSEDED = "superseded"
+
+
+class PermissionProfile(str, Enum):
+    """Permission boundary for an execution run."""
+
+    READ_ONLY = "read_only"
+    WORKSPACE_EDIT = "workspace_edit"
 
 
 class StepStatus(str, Enum):
@@ -70,11 +132,22 @@ class StepStatus(str, Enum):
 
 
 class StepType(str, Enum):
-    """Kind of work a step performs (DATABASE_SCHEMA.md: execute | review | synthesize)."""
+    """Kind of work a step performs (DATABASE_SCHEMA.md: execute | review | synthesize | plan | revise)."""
 
     EXECUTE = "execute"
     REVIEW = "review"
+    REVISE = "revise"
+    PLAN = "plan"
     SYNTHESIZE = "synthesize"
+
+
+class MessageStatus(str, Enum):
+    """Status of an inter-agent message in a task thread."""
+
+    OPEN = "open"
+    READ = "read"
+    ACTED = "acted"
+    RESOLVED = "resolved"
 
 
 class ReviewDecision(str, Enum):
@@ -105,8 +178,10 @@ class LogLevel(str, Enum):
 class CostBasis(str, Enum):
     """How trustworthy a recorded cost figure is. Never present non-``billed`` as exact."""
 
-    # CLI reported an API-list-price estimate (e.g. Claude Pro: billed by subscription).
+    # CLI reported an API-list-price estimate.
     ESTIMATED = "estimated"
+    # User pays via monthly flat subscription (Claude Pro); list-price token billing does not apply.
+    SUBSCRIPTION = "subscription"
     # CLI reported a figure known to be wrong for the real provider
     # (e.g. Claude Code pricing a Gemini model at Anthropic rates). Stored as 0.
     UNRELIABLE = "unreliable"
@@ -121,3 +196,4 @@ class StreamEventType(str, Enum):
     STEP_UPDATE = "step_update"
     EXECUTION_STATUS = "execution_status"
     HEARTBEAT = "heartbeat"
+    MESSAGE = "message"

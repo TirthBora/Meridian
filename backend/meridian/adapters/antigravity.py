@@ -27,7 +27,18 @@ class AntigravityAdapter(BaseAgentAdapter):
     def executable(self) -> list[str]:
         return [str(resolve_plain(self.settings.agy_executable))]
 
-    def build_args(self, prompt: str) -> list[str]:
+    def build_args(
+        self,
+        prompt: str,
+        options: Any | None = None,
+        session_id: str | None = None,
+    ) -> list[str]:
+        # agy has no equivalent of Claude Code's permission rules, so Meridian cannot
+        # enforce a profile on it: workspace-edit work is refused outright, and read-only
+        # work relies on agy's own defaults (documented limitation, KNOWN_ISSUES KI-012).
+        profile = getattr(options, "permission_profile", None)
+        if profile is not None and getattr(profile, "value", profile) == "workspace_edit":
+            raise ValueError("antigravity cannot enforce the workspace_edit permission boundary; use claude or gemini")
         # Unlike Claude Code (boolean -p + positional prompt), agy's -p takes the
         # prompt as its value; anything else after -p would be consumed as the
         # prompt (verified live 2026-11-28). So -p and the prompt stay adjacent.
